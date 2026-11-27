@@ -25,7 +25,7 @@ test:
 	  --eval '(handler-case (asdf:test-system :lvi) (error (e) (format t "~&~A~%" e) (uiop:quit 1)))'
 
 deps:
-	ocicl install cl-ppcre fiveam
+	ocicl install cl-ppcre swank fiveam
 
 install: lvi
 	install -d $(PREFIX)/bin
