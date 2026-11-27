@@ -337,4 +337,6 @@ forever once empty, so a :normal argument can never read the terminal."
                        path converted (eq (buffer-line-ending b) :crlf)
                        (buffer-missing-eol b) lines chars)
           (set-message ed "\"~A\" [New File]" path))
-      (check-swap-on-open ed))))
+      (check-swap-on-open ed)
+      (run-hooks ed :buf-read-post)
+      (run-hooks ed :buf-enter))))

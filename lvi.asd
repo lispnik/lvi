@@ -39,6 +39,7 @@
                (:file "commands")
                (:file "ex-parse")
                (:file "ex-commands")
+               (:file "hooks")
                (:file "swap")
                (:file "repl")
                (:file "terminal")

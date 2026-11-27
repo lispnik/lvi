@@ -6,6 +6,7 @@
 (in-package #:lvi)
 
 (defun quit-editor (ed)
+  (run-hooks ed :editor-quit)
   (remove-swap ed)
   (let ((repl (editor-repl ed)))
     (when repl (swank-close (repl-connection repl))))
@@ -126,6 +127,10 @@
          (when (and current whole (buffer-mtime b) (not (exinv-bang inv))
                     (let ((m (file-mtime path))) (and m (/= m (buffer-mtime b)))))
            (ex-error "File changed since reading it (add ! to override)"))
+         (when (and whole (or current (null (buffer-pathname b))))
+           (run-hooks ed :buf-write-pre)
+           ;; A pre-write hook may change the line count.
+           (setf (exinv-line2 inv) (last-line b)))
          (multiple-value-bind (lines bytes)
              (handler-case (write-buffer-lines b path (exinv-line1 inv) (exinv-line2 inv)
                                                :append append :whole whole)
@@ -135,7 +140,9 @@
              (mark-buffer-saved b)
              (setf (buffer-mtime b) (file-mtime path)))
            (set-message ed "\"~A\" ~:[~;[New] ~]~D line~:P, ~D byte~:P ~:[written~;appended~]"
-                        path nil lines bytes append)))))
+                        path nil lines bytes append)
+           (when (and whole (string= path (namestring (buffer-pathname b))))
+             (run-hooks ed :buf-write-post))))))
     (when quit-after (quit-editor ed))))
 
 (defex "write" (:abbrev "w" :bang t :bar nil :default :all) (ed inv)

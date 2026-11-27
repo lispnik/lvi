@@ -26,7 +26,8 @@
    #:vi-error #:motion-failed #:ex-error
    #:execute-ex-line #:run-insert #:register-get #:register-store
    #:*operator-pending*
-   #:in-editor #:call-in-editor))
+   #:in-editor #:call-in-editor
+   #:defhook #:add-hook #:remove-hook #:run-hooks))
 
 (defpackage #:lvi-user
   (:use #:cl #:lvi)

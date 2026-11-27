@@ -249,3 +249,51 @@
            (is (search "\"HELLO THERE\"" (repl-text ed))))
       (setf lvi::*editor-thread* nil)
       (lvi::swank-close (lvi::repl-connection (lvi::current-repl ed))))))
+
+;;; Hooks and :execute
+
+(test execute-splices-lisp
+  (check (nl "|a" "b" "c" "d") ":execute \"normal \" (+ 1 2) \"j\"<CR>" (nl "a" "b" "c" "|d"))
+  (check "|foo" ":exe \"s/foo/\" (string-upcase \"bar\") \"/\"<CR>" "|BAR")
+  (check (nl "|a" "b") ":exe \"2d\" \"|\" \"1d\"<CR>" "|")
+  (let ((ed (run-keys "|x" ":exe (car 5)<CR>")))
+    (is (search "LIST" (or (message ed) "")))))
+
+(test autocmd-runs-ex-commands
+  (unwind-protect
+       (with-temp-dir (dir)
+         (let ((path (namestring (merge-pathnames "h.txt" dir))))
+           (with-open-file (o path :direction :output) (write-line "x   " o))
+           ;; Strip trailing blanks before writing *.txt files.
+           (let ((ed (run-keys "|" (format nil ":au BufWritePre *.txt %s/\\s\\+$//e<CR>:e ~A<CR>:w<CR>" path))))
+             (declare (ignore ed))
+             (is (string= (format nil "x~%") (uiop:read-file-string path))))
+           ;; Patterns that don't match do nothing.
+           (let ((ed (run-keys "|" (format nil ":au! BufWritePre<CR>:au BufWritePre *.c %s/x/y/<CR>:e ~A<CR>:w<CR>" path))))
+             (declare (ignore ed))
+             (is (string= (format nil "x~%") (uiop:read-file-string path))))))
+    (run-keys "|" ":au!<CR>")))
+
+(test defhook-insert-events
+  (unwind-protect
+       (progn
+         (lvi:defhook count-inserts :insert-leave (ed)
+           (lvi:set-message ed "left insert on line ~D" (1+ (lvi:cursor-line ed))))
+         (let ((ed (run-keys (nl "a" "|b") "ix<Esc>")))
+           (is (string= "left insert on line 2" (message ed)))))
+    (lvi:remove-hook 'count-inserts)))
+
+(test failing-hook-reports-error
+  (unwind-protect
+       (progn
+         (lvi:defhook broken :insert-enter (ed) (error "oops"))
+         (let ((ed (run-keys "|a" "ix<Esc>")))
+           (is (string= "|xa" (result ed)))))
+    (lvi:remove-hook 'broken)))
+
+(test autocmd-listing
+  (unwind-protect
+       (let ((ed (run-keys "|" ":au InsertLeave * echo<CR>:au<CR>")))
+         (is (some (lambda (l) (search "InsertLeave" l))
+                   (cons (or (message ed) "") (lvi::editor-long-message ed)))))
+    (run-keys "|" ":au!<CR>")))

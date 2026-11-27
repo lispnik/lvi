@@ -80,7 +80,7 @@
                   (case k
                     (:resize (refresh-terminal-size term) (redisplay ed))
                     (:remote (run-remote-calls ed) (redisplay ed))
-                    (:idle (swap-idle ed))
+                    (:idle (swap-idle ed) (run-hooks ed :cursor-hold) (redisplay ed))
                     (t (return k)))))))
           (editor-key-pending-fn ed)
           (lambda (ed &key (timeout 0))
@@ -191,6 +191,7 @@ threads (Swank workers, compiler notes) never lands on the terminal."
                                                       c c)
                                               :record nil)
                  (vi-error (e) (set-error-message ed (or (vi-error-message e) "")))))
+             (run-hooks ed :editor-start)
              (main-loop ed))
         (terminal-stop term)))))
 

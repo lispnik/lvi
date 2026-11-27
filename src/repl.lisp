@@ -448,7 +448,8 @@ stdin through :read-string), else :simple (eval-and-grab-output).")
             (editor-redraw-full ed) t)
       (destructuring-bind (&optional (l 0) (c 0) (top 0)) (buffer-saved-cursor b)
         (setf (window-top ed) top)
-        (set-cursor ed l c)))))
+        (set-cursor ed l c))
+      (run-hooks ed :buf-enter))))
 
 (defun parse-host-port (arg)
   "\"host:port\", \"port\" or \"\" -> (values host port)."

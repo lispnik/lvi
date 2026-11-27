@@ -171,6 +171,7 @@
 BEFORE-REPEAT runs before each repetition (o opens a new line)."
   (setf (editor-mode ed) (if replace :replace :insert))
   (when (option :showmode) (setf (editor-message ed) nil))
+  (run-hooks ed :insert-enter)
   (unwind-protect
        (let ((replay *replay-insert-keys*))
          (setf *replay-insert-keys* nil)
@@ -187,4 +188,5 @@ BEFORE-REPEAT runs before each repetition (o opens a new line)."
     (when (> (cursor-col ed) 0) (decf (cursor-col ed)))
     (clamp-cursor ed)
     (update-want-col ed)
-    (set-mark (editor-buffer ed) #\^ (cursor-offset ed))))
+    (set-mark (editor-buffer ed) #\^ (cursor-offset ed))
+    (run-hooks ed :insert-leave)))
