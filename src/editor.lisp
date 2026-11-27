@@ -55,7 +55,16 @@
    (files :initform '() :accessor editor-files)
    (file-index :initform 0 :accessor editor-file-index)
    (alternate-file :initform nil :accessor editor-alternate-file)
-   (redraw-full :initform t :accessor editor-redraw-full)))
+   (redraw-full :initform t :accessor editor-redraw-full)
+   (u-text :initform nil :accessor editor-u-text
+           :documentation "Text of the line U restores; the line is tracked by mark #\\Nul.")
+   (abbrevs :initform (make-hash-table :test 'equal) :reader editor-abbrevs)
+   (swap-path :initform nil :accessor editor-swap-path)
+   (swap-root :initform nil :accessor editor-swap-root)
+   (swap-changes :initform 0 :accessor editor-swap-changes)
+   (seen-root :initform nil :accessor editor-seen-root)
+   (alternate-buffer :initform nil :accessor editor-alternate-buffer)
+   (repl :initform nil :accessor editor-repl)))
 
 ;;; Cursor
 
@@ -224,22 +233,56 @@ forever once empty, so a :normal argument can never read the terminal."
 
 ;;; Change groups and undo
 
+(defvar *u-command* nil "True while U runs, so it does not record itself as a line change.")
+
 (defmacro with-change-group ((ed) &body body)
   "Run BODY; if it changed the buffer, record one undo step. Nested groups merge."
-  (let ((b (gensym "B")) (before (gensym)) (l (gensym)) (c (gensym)))
+  (let ((b (gensym "B")) (before (gensym)) (l (gensym)) (c (gensym)) (lt (gensym)) (n (gensym)))
     `(if *in-change-group*
          (progn ,@body)
          (let* ((*in-change-group* t)
                 (*undo-touched* nil)
+                (*u-command* nil)
                 (,b (editor-buffer ,ed))
                 (,before (buffer-text ,b))
                 (,l (cursor-line ,ed))
-                (,c (cursor-col ,ed)))
+                (,c (cursor-col ,ed))
+                (,lt (line-text ,b ,l))
+                (,n (line-count ,b)))
            (unwind-protect (progn ,@body)
              (when (and (eq ,b (editor-buffer ,ed))
                         (not *undo-touched*)
                         (not (eq ,before (buffer-text ,b))))
-               (record-undo ,b ,before ,l ,c)))))))
+               (record-undo ,b ,before ,l ,c)
+               (unless *u-command*
+                 (note-line-change ,ed ,l ,lt (/= ,n (line-count ,b))))))))))
+
+(defparameter +u-mark+ (code-char 0))
+
+(defun note-line-change (ed line old-text lines-changed)
+  "Remember the text of LINE before its first change, for U."
+  (let* ((b (editor-buffer ed))
+         (off (get-mark b +u-mark+)))
+    (cond (lines-changed
+           (remhash +u-mark+ (buffer-marks b))
+           (setf (editor-u-text ed) nil))
+          ((and off (editor-u-text ed) (= (offset-line b off) line)))
+          (t (set-mark b +u-mark+ (line-start b (min line (last-line b))))
+             (setf (editor-u-text ed) old-text)))))
+
+(defun line-undo (ed)
+  "U: restore the last changed line; a second U redoes."
+  (let* ((b (editor-buffer ed))
+         (off (get-mark b +u-mark+))
+         (text (editor-u-text ed)))
+    (unless (and off text) (vi-error))
+    (let* ((l (offset-line b off))
+           (current (line-text b l)))
+      (setf *u-command* t)
+      (buffer-replace b (line-start b l) (line-end b l) text)
+      (setf (editor-u-text ed) current)
+      (set-mark b +u-mark+ (line-start b l))
+      (set-cursor ed l (cursor-col ed)))))
 
 (defun undo (ed)
   (let* ((b (editor-buffer ed))
@@ -279,6 +322,7 @@ forever once empty, so a :normal argument can never read the terminal."
         (handler-case (load-file-into-buffer b path)
           (error (e) (vi-error "~A: ~A" path e)))
       (when old (setf (editor-alternate-file ed) old))
+      (detect-file-type path)
       (setf (editor-buffer ed) b
             (window-top ed) 0
             (window-leftcol ed) 0

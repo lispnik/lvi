@@ -65,3 +65,10 @@
 (defoption shell :type string :default "/bin/sh" :abbrev "sh" :doc "Shell for ! commands.")
 (defoption readonly :default nil :abbrev "ro" :doc "Refuse to write the buffer without !.")
 (defoption showmatch :default nil :abbrev "sm" :doc "Accepted for compatibility; no effect.")
+(defoption textwidth :type (integer 0) :default 0 :abbrev "tw" :doc "Line width for gq (0 means 79).")
+(defoption lisp :default nil :doc "= indents as Lisp. Set automatically for Lisp file types.")
+(defoption equalprg :type string :default "" :abbrev "ep" :doc "External program for = (empty: built-in).")
+(defoption lispwords :type string :abbrev "lw"
+  :default "defun,defmacro,defmethod,defgeneric,defvar,defparameter,defconstant,defstruct,defclass,deftype,define-condition,lambda,let,let*,flet,labels,macrolet,symbol-macrolet,when,unless,do,do*,dolist,dotimes,case,ecase,ccase,typecase,etypecase,ctypecase,handler-case,handler-bind,restart-case,unwind-protect,block,catch,progn,prog1,prog2,multiple-value-bind,destructuring-bind,eval-when,tagbody"
+  :doc "Forms whose bodies = indents by 2 (plus any def* and with-* form).")
+(defoption swapfile :default t :abbrev "swf" :doc "Keep a swap file for crash recovery.")

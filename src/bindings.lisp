@@ -39,7 +39,12 @@
 (defstruct textobj name fn)
 (defstruct visual-command name fn char-arg)
 
-(defstruct region start end (kind :char) start-line end-line)
+(defstruct region
+  start end
+  (kind :char)       ; :char :line :block
+  start-line end-line
+  vstart vend        ; block: screen columns [vstart, vend] inclusive
+  eol)               ; block: extends to the end of every line ($)
 
 (defstruct cmd
   register count operator binding motion-count char self insert-keys)
@@ -57,7 +62,7 @@ KIND is :exclusive, :inclusive or :linewise."
                          :keep-col ,keep-col :eol ,eol
                          :fn (lambda (,ed ,line ,col ,count ,char)
                                (declare (ignorable ,ed ,line ,col ,count ,char))
-                               ,@body))))
+                               (block ,name ,@body)))))
      (dolist (k ',keys) (keymap-bind *motion-map* k m))
      ',name))
 
@@ -66,14 +71,14 @@ KIND is :exclusive, :inclusive or :linewise."
   `(let ((o (make-operator :name ',name :keys (mapcar #'parse-key-notation ',keys)
                            :fn (lambda (,ed ,region ,register)
                                  (declare (ignorable ,ed ,region ,register))
-                                 ,@body))))
+                                 (block ,name ,@body)))))
      (dolist (k ',keys) (keymap-bind *operator-map* k o))
      ',name))
 
 (defmacro defcommand (name keys (&key char-arg repeat (undo t)) (ed cmd) &body body)
   "Define a normal-mode command. REPEAT makes it dot-repeatable."
   `(let ((c (make-command :name ',name :char-arg ,char-arg :repeat ,repeat :undo ,undo
-                          :fn (lambda (,ed ,cmd) (declare (ignorable ,ed ,cmd)) ,@body))))
+                          :fn (lambda (,ed ,cmd) (declare (ignorable ,ed ,cmd)) (block ,name ,@body)))))
      (dolist (k ',keys) (keymap-bind *command-map* k c))
      ',name))
 
@@ -82,7 +87,7 @@ KIND is :exclusive, :inclusive or :linewise."
   `(let ((o (make-textobj :name ',name
                           :fn (lambda (,ed ,line ,col ,count)
                                 (declare (ignorable ,ed ,line ,col ,count))
-                                ,@body))))
+                                (block ,name ,@body)))))
      (dolist (k ',keys) (keymap-bind *textobj-map* k o))
      ',name))
 
@@ -91,7 +96,7 @@ KIND is :exclusive, :inclusive or :linewise."
   `(let ((v (make-visual-command :name ',name :char-arg ,char-arg
                                  :fn (lambda (,ed ,region ,cmd)
                                        (declare (ignorable ,ed ,region ,cmd))
-                                       ,@body))))
+                                       (block ,name ,@body)))))
      (dolist (k ',keys) (keymap-bind *visual-map* k v))
      ',name))
 
@@ -112,7 +117,13 @@ KIND is :exclusive, :inclusive or :linewise."
 
 (defun region-linewise-p (r) (eq (region-kind r) :line))
 
-(defun region-text (b r) (buffer-substring b (region-start r) (region-end r)))
+(defun region-block-p (r) (eq (region-kind r) :block))
+
+(defun region-text (b r)
+  (if (region-block-p r)
+      (join-lines (loop for (l sc ec) in (block-spans b r)
+                        collect (subseq (line-text b l) sc ec)))
+      (buffer-substring b (region-start r) (region-end r))))
 
 ;;; Reading a command
 

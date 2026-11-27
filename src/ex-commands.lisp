@@ -805,6 +805,28 @@ it with a single edit; marks on the range are put back on their lines."
         (table (mapping-table ed inv)))
     (unless (remhash keys table) (ex-error "No such mapping"))))
 
+;;; Abbreviations
+
+(defex "abbreviate" (:abbrev "ab" :range :none :bar nil) (ed inv)
+  (let* ((args (trim-blanks (exinv-args inv)))
+         (split (position-if #'blankp args))
+         (table (editor-abbrevs ed)))
+    (cond ((string= args "")
+           (show-lines ed (or (loop for k being the hash-keys of table using (hash-value v)
+                                    collect (format nil "i  ~A~16T~A" k v))
+                              (list "No abbreviation found"))))
+          ((null split)
+           (let ((v (gethash args table)))
+             (show-lines ed (list (if v (format nil "i  ~A~16T~A" args v) "No abbreviation found")))))
+          (t (let ((lhs (subseq args 0 split)))
+               (unless (every #'word-char-p lhs)
+                 (ex-error "Abbreviation must be a keyword: ~A" lhs))
+               (setf (gethash lhs table) (string-left-trim " 	" (subseq args split))))))))
+
+(defex "unabbreviate" (:abbrev "una" :range :none) (ed inv)
+  (unless (remhash (trim-blanks (exinv-args inv)) (editor-abbrevs ed))
+    (ex-error "No such abbreviation")))
+
 ;;; Shell, sourcing, misc
 
 (defex "!" (:bar nil :zero nil) (ed inv)

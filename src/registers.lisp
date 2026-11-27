@@ -5,9 +5,10 @@
 
 (in-package #:lvi)
 
-(defstruct (reg (:constructor make-reg (text &optional linewise)))
+(defstruct (reg (:constructor make-reg (text &optional linewise block)))
   (text "" :type string)
-  (linewise nil))
+  (linewise nil)
+  (block nil))
 
 (defun valid-register-p (ch)
   (and (characterp ch)
@@ -35,10 +36,11 @@
          (make-reg (concatenate 'string (reg-text old) (string #\Newline) text) t))
         (t (make-reg (concatenate 'string (reg-text old) text) nil))))
 
-(defun register-store (ed name text linewise &key (kind :yank))
-  "Store TEXT. KIND :delete shifts the numbered registers as vi does."
+(defun register-store (ed name text linewise &key (kind :yank) block)
+  "Store TEXT. KIND :delete shifts the numbered registers as vi does.
+BLOCK marks a blockwise register (lines of a rectangle)."
   (let ((regs (editor-registers ed))
-        (r (make-reg (copy-seq text) linewise)))
+        (r (make-reg (copy-seq text) linewise block)))
     (cond ((eql name #\_) (return-from register-store nil))
           ((and name (upper-case-p name))
            (let* ((low (char-downcase name))
@@ -50,7 +52,7 @@
           ((and name (char/= name #\"))
            (setf (gethash name regs) r))
           ((eq kind :delete)
-           (if (or linewise (find #\Newline text))
+           (if (or linewise block (find #\Newline text))
                (progn
                  (loop for i from 9 downto 2
                        for from = (gethash (digit-char (1- i)) regs)

@@ -31,6 +31,8 @@
                (:file "operators")
                (:file "cmdline")
                (:file "visual")
+               (:file "block")
+               (:file "reformat")
                (:file "commands")
                (:file "ex-parse")
                (:file "ex-commands")

@@ -125,6 +125,9 @@
 (defcommand undo-change ("u") (:undo nil) (ed cmd)
   (dotimes (i (or (cmd-count cmd) 1)) (undo ed)))
 
+(defcommand line-undo-command ("U") () (ed cmd)
+  (line-undo ed))
+
 (defcommand redo-change ("<C-r>") (:undo nil) (ed cmd)
   (dotimes (i (or (cmd-count cmd) 1)) (redo ed)))
 
@@ -183,8 +186,7 @@
 
 (defcommand visual ("v") (:undo nil) (ed cmd) (run-visual ed :char))
 (defcommand visual-lines ("V") (:undo nil) (ed cmd) (run-visual ed :line))
-(defcommand visual-block ("<C-v>") (:undo nil) (ed cmd)
-  (vi-error "Blockwise visual mode is not supported"))
+(defcommand visual-block ("<C-v>") (:undo nil) (ed cmd) (run-visual ed :block))
 
 (defcommand ex (":") () (ed cmd)
   (ex-prompt ed (cond ((null (cmd-count cmd)) "")

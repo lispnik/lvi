@@ -15,15 +15,17 @@
     (goto-line-first-nonblank ed (min l1 (last-line b)))))
 
 (defun delete-region (ed region)
-  (if (region-linewise-p region)
-      (delete-lines ed (region-start-line region) (region-end-line region))
-      (progn
-        (buffer-replace (editor-buffer ed) (region-start region) (region-end region) "")
-        (goto-offset ed (region-start region)))))
+  (cond
+    ((region-block-p region) (delete-block ed region))
+    ((region-linewise-p region)
+     (delete-lines ed (region-start-line region) (region-end-line region)))
+    (t
+     (buffer-replace (editor-buffer ed) (region-start region) (region-end region) "")
+     (goto-offset ed (region-start region)))))
 
 (defun yank-region (ed region register kind)
   (register-store ed register (region-text (editor-buffer ed) region)
-                  (region-linewise-p region) :kind kind))
+                  (region-linewise-p region) :kind kind :block (region-block-p region)))
 
 (defoperator delete ("d") (ed region register)
   (let ((n (1+ (- (region-end-line region) (region-start-line region)))))
@@ -32,6 +34,8 @@
     (when (region-linewise-p region) (report-lines ed n "fewer"))))
 
 (defoperator change ("c") (ed region register)
+  (when (region-block-p region)
+    (return-from change (change-block ed region register)))
   (let ((b (editor-buffer ed)))
     (yank-region ed region register :delete)
     (setf (editor-mode ed) :insert)
@@ -49,13 +53,16 @@
 (defoperator yank ("y") (ed region register)
   (let ((b (editor-buffer ed)))
     (yank-region ed region register :yank)
-    (if (region-linewise-p region)
-        (progn
+    (cond
+      ((region-block-p region)
+       (let ((top (first (block-spans b region))))
+         (set-cursor ed (first top) (second top))))
+      ((region-linewise-p region)
           (when (< (region-start-line region) (cursor-line ed))
             (set-cursor ed (region-start-line region) (cursor-col ed)))
           (report-lines ed (1+ (- (region-end-line region) (region-start-line region))) "yanked"))
-        (when (< (region-start region) (cursor-offset ed))
-          (goto-offset ed (region-start region))))
+      ((< (region-start region) (cursor-offset ed))
+       (goto-offset ed (region-start region))))
     b))
 
 (defun shift-lines (ed l1 l2 amount)
@@ -80,6 +87,8 @@
   (shift-lines ed (region-start-line region) (region-end-line region) -1))
 
 (defun transform-region (ed region fn)
+  (when (region-block-p region)
+    (return-from transform-region (transform-block ed region fn)))
   (let* ((b (editor-buffer ed))
          (text (region-text b region))
          (new (map 'string fn text)))
@@ -118,6 +127,8 @@
     (put-reg ed r count after)))
 
 (defun put-reg (ed r count after)
+  (when (reg-block r)
+    (return-from put-reg (put-block ed r count after)))
   (let ((b (editor-buffer ed))
         (count (or count 1)))
     (if (reg-linewise r)

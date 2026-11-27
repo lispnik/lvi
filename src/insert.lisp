@@ -57,6 +57,26 @@
       (cond ((key-enter-p k) (write-char #\Newline out))
             ((and (characterp k) (or (graphic-char-p k) (eql k +tab+))) (write-char k out))))))
 
+(defun abbrev-trigger-p (k)
+  (or (eql k +esc+) (key-enter-p k) (eql k +tab+)
+      (and (characterp k) (graphic-char-p k) (not (word-char-p k)))))
+
+(defun expand-abbreviation (ed)
+  "If the keyword just before the cursor is an abbreviation, replace it."
+  (let ((table (editor-abbrevs ed)))
+    (unless (zerop (hash-table-count table))
+      (let* ((s (current-line-text ed))
+             (c (min (cursor-col ed) (length s)))
+             (i c))
+        (loop while (and (> i 0) (word-char-p (char s (1- i)))) do (decf i))
+        (when (< i c)
+          (let ((expansion (gethash (subseq s i c) table)))
+            (when expansion
+              (let ((ls (line-start (editor-buffer ed) (cursor-line ed))))
+                (buffer-replace (editor-buffer ed) (+ ls i) (+ ls c) expansion)
+                (multiple-value-bind (l col) (offset-pos (editor-buffer ed) (+ ls i (length expansion)))
+                  (setf (cursor-line ed) l (cursor-col ed) col))))))))))
+
 (defun insert-loop (ed replace)
   "Read keys until ESC, applying them. Returns the keys typed, without the ESC."
   (let ((keys '()) (replaced '()) (b (editor-buffer ed)))
@@ -66,6 +86,8 @@
                k)))
       (loop
         (let ((k (getk)))
+          (when (abbrev-trigger-p k)
+            (expand-abbreviation ed))
           (when (eql k +esc+)
             (pop keys)
             (return (nreverse keys)))

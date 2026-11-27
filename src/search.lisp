@@ -12,14 +12,12 @@
 (defun first-match-after (scanner string col)
   "Start of the first match in STRING beginning after COL (COL may be -1)."
   (cl-ppcre:do-scans (s e rs re scanner string nil)
-    (declare (ignorable e rs re))
     (when (> s col) (return s))))
 
 (defun last-match-before (scanner string col)
   "Start of the last match in STRING beginning before COL."
   (let ((found nil))
     (cl-ppcre:do-scans (s e rs re scanner string)
-      (declare (ignorable e rs re))
       (if (< s col) (setf found s) (return)))
     found))
 

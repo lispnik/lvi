@@ -5,6 +5,8 @@
 
 (in-package #:lvi)
 
+(defvar *visual-key* nil "The key that invoked the current visual command.")
+
 (defun visual-bounds (ed)
   "Ordered selection: (values l1 c1 l2 c2)."
   (let ((sl (car (visual-start ed))) (sc (cdr (visual-start ed)))
@@ -16,10 +18,11 @@
 (defun visual-region (ed)
   (let ((b (editor-buffer ed)))
     (multiple-value-bind (l1 c1 l2 c2) (visual-bounds ed)
-      (if (eq (visual-mode ed) :line)
-          (make-line-region b l1 l2)
-          (make-char-region b (pos-offset b l1 c1)
-                            (min (buffer-length b) (1+ (pos-offset b l2 c2))))))))
+      (case (visual-mode ed)
+        (:line (make-line-region b l1 l2))
+        (:block (block-visual-region ed))
+        (t (make-char-region b (pos-offset b l1 c1)
+                             (min (buffer-length b) (1+ (pos-offset b l2 c2)))))))))
 
 (defun set-visual-marks (ed)
   (let ((b (editor-buffer ed)))
@@ -34,6 +37,7 @@
   (let* ((cmd (make-cmd))
          (k (read-prefix ed cmd (next-key ed))))
     (when (eql k +esc+) (return-from read-visual-command (values :exit cmd)))
+    (setf *visual-key* k)
     (let ((b (lookup-binding ed k (list *visual-map* *textobj-map* *motion-map*))))
       (when (or (and (motion-p b) (motion-char-arg b))
                 (and (visual-command-p b) (visual-command-char-arg b)))
@@ -89,14 +93,19 @@
   (visual-operator "d" region))
 
 (defvisual visual-delete-lines ("D" "X") () (ed region cmd)
-  (visual-operator "d" (visual-linewise ed region)))
+  (visual-operator "d" (if (region-block-p region)
+                           (block-eol-region region)
+                           (visual-linewise ed region))))
 
 (defvisual visual-yank ("y") () (ed region cmd)
   (visual-operator "y" region)
-  (goto-offset ed (region-start region)))
+  (unless (region-block-p region)
+    (goto-offset ed (region-start region))))
 
 (defvisual visual-yank-lines ("Y") () (ed region cmd)
-  (visual-operator "y" (visual-linewise ed region)))
+  (visual-operator "y" (if (region-block-p region)
+                           (block-eol-region region)
+                           (visual-linewise ed region))))
 
 (defvisual visual-change ("c" "s") () (ed region cmd)
   (setf (visual-mode ed) nil)
@@ -104,7 +113,9 @@
 
 (defvisual visual-change-lines ("C" "S" "R") () (ed region cmd)
   (setf (visual-mode ed) nil)
-  (visual-operator "c" (visual-linewise ed region)))
+  (visual-operator "c" (if (and (region-block-p region) (eql *visual-key* #\C))
+                           (block-eol-region region)
+                           (visual-linewise ed region))))
 
 (defvisual visual-shift-right (">") () (ed region cmd)
   (shift-lines ed (region-start-line region) (region-end-line region) (or (cmd-count cmd) 1)))
@@ -121,17 +132,33 @@
                  (max 2 (1+ (- (region-end-line region) (region-start-line region))))))
 
 (defvisual visual-replace ("r") (:char-arg t) (ed region cmd)
+  (when (region-block-p region)
+    (return-from visual-replace (replace-block ed region (cmd-char cmd))))
   (let* ((b (editor-buffer ed))
          (text (region-text b region))
          (new (map 'string (lambda (ch) (if (char= ch #\Newline) ch (cmd-char cmd))) text)))
     (buffer-replace b (region-start region) (region-end region) new)
     (goto-offset ed (region-start region))))
 
-(defvisual visual-swap-ends ("o" "O") () (ed region cmd)
+(defvisual visual-swap-ends ("o") () (ed region cmd)
   (let ((start (visual-start ed)))
     (setf (visual-start ed) (cons (cursor-line ed) (cursor-col ed)))
     (set-cursor ed (car start) (cdr start))
     :stay))
+
+(defvisual visual-swap-corner ("O") () (ed region cmd)
+  (if (eq (visual-mode ed) :block)
+      ;; Other corner on the same line: swap screen columns.
+      (let* ((b (editor-buffer ed))
+             (sl (car (visual-start ed)))
+             (sv (vcol-of (line-text b sl) (cdr (visual-start ed))))
+             (cv (vcol-of (current-line-text ed) (cursor-col ed))))
+        (setf (visual-start ed) (cons sl (col-at-vcol (line-text b sl) cv)))
+        (set-cursor ed (cursor-line ed) (col-at-vcol (current-line-text ed) sv)))
+      (let ((start (visual-start ed)))
+        (setf (visual-start ed) (cons (cursor-line ed) (cursor-col ed)))
+        (set-cursor ed (car start) (cdr start))))
+  :stay)
 
 (defvisual visual-char-mode ("v") () (ed region cmd)
   (if (eq (visual-mode ed) :char)
@@ -144,8 +171,9 @@
       (progn (setf (visual-mode ed) :line) :stay)))
 
 (defvisual visual-block-mode ("<C-v>") () (ed region cmd)
-  (set-error-message ed "Blockwise visual mode is not supported")
-  :stay)
+  (if (eq (visual-mode ed) :block)
+      nil
+      (progn (setf (visual-mode ed) :block) :stay)))
 
 (defvisual visual-ex (":") () (ed region cmd)
   (setf (visual-mode ed) nil)
@@ -161,6 +189,11 @@
   (let ((r (register-get ed (cmd-register cmd)))
         (b (editor-buffer ed)))
     (unless r (vi-error "Nothing in register"))
+    (when (region-block-p region)
+      (let ((saved (copy-reg r)))
+        (visual-operator "d" region)
+        (put-reg ed saved (cmd-count cmd) nil)
+        (return-from visual-put nil)))
     ;; The replaced text goes to the unnamed register, as in vim.
     (let ((saved (copy-reg r))
           (count (or (cmd-count cmd) 1)))
