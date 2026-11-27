@@ -786,8 +786,22 @@ it with a single edit; marks on the range are put back on their lines."
     (when (member (opt-name o) '("number" "list" "wrap" "tabstop" "hlsearch") :test #'string=)
       (setf (editor-redraw-full ed) t))))
 
+(defun split-set-arguments (string)
+  "Split :set arguments at blanks; a backslash keeps the next character (\\ is a space)."
+  (let ((out '()) (cur (make-string-output-stream)) (any nil) (i 0) (n (length string)))
+    (loop while (< i n) do
+      (let ((ch (char string i)))
+        (cond ((and (char= ch #\\) (< (1+ i) n))
+               (write-char (char string (1+ i)) cur) (setf any t) (incf i 2))
+              ((blankp ch)
+               (when any (push (get-output-stream-string cur) out) (setf any nil))
+               (incf i))
+              (t (write-char ch cur) (setf any t) (incf i)))))
+    (when any (push (get-output-stream-string cur) out))
+    (nreverse out)))
+
 (defex "set" (:abbrev "se" :range :none) (ed inv)
-  (let ((args (split-sequence-blanks (exinv-args inv))))
+  (let ((args (split-set-arguments (exinv-args inv))))
     (cond ((null args)
            (show-lines ed (loop for o in *option-list*
                                 unless (equal (opt-value o) (opt-default o))

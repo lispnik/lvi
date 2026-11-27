@@ -138,3 +138,8 @@
 (test quit-guards-modified-buffer
   (let ((ed (run-keys "|x" "x:q<CR>")))
     (is (search "No write since last change" (message ed)))))
+
+(test set-with-escaped-spaces
+  (run-keys "|x" ":set stl=%l\\ of\\ %L ts=4<CR>")
+  (is (string= "%l of %L" (lvi:option :statusline)))
+  (is (= 4 (lvi:option :tabstop))))
