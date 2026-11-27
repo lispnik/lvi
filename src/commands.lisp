@@ -152,7 +152,7 @@
       (let* ((buf (editor-record-buffer ed))
              (keys (coerce (subseq buf 0 (max 0 (1- (length buf)))) 'list))
              (name (editor-recording ed))
-             (text (coerce (remove-if-not #'characterp keys) 'string))
+             (text (coerce (mapcar #'encode-key keys) 'string))
              (regs (editor-registers ed))
              (old (gethash (char-downcase name) regs)))
         (setf (editor-recording ed) nil
@@ -177,10 +177,10 @@
         (let ((r (or (register-get ed (check-register name)) (vi-error "Nothing in register ~C" name))))
           (setf (editor-last-macro ed) name)
           (push-keys ed (loop repeat (or (cmd-count cmd) 1)
-                              append (coerce (if (reg-linewise r)
-                                                 (concatenate 'string (reg-text r) (string #\Newline))
-                                                 (reg-text r))
-                                             'list)))))))
+                              append (map 'list #'decode-key
+                                          (if (reg-linewise r)
+                                              (concatenate 'string (reg-text r) (string #\Newline))
+                                              (reg-text r)))))))))
 
 ;;; Visual mode, ex, files
 

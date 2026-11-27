@@ -316,12 +316,15 @@ forever once empty, so a :normal argument can never read the terminal."
 
 (defun edit-file (ed path)
   "Make PATH the current buffer."
-  (let ((b (make-buffer))
-        (old (buffer-pathname (editor-buffer ed))))
+  (let* ((b (make-buffer))
+         (old-buffer (editor-buffer ed))
+         (old (buffer-pathname old-buffer)))
     (multiple-value-bind (lines chars converted)
         (handler-case (load-file-into-buffer b path)
           (error (e) (vi-error "~A: ~A" path e)))
       (when old (setf (editor-alternate-file ed) old))
+      (when (eq (buffer-kind old-buffer) :file) (remove-swap ed))
+      (setf (editor-alternate-buffer ed) (and (eq (buffer-kind old-buffer) :repl) old-buffer))
       (detect-file-type path)
       (setf (editor-buffer ed) b
             (window-top ed) 0
@@ -333,4 +336,5 @@ forever once empty, so a :normal argument can never read the terminal."
           (set-message ed "\"~A\"~:[~; [converted]~]~:[~; [CRLF]~]~:[~; [noeol]~] ~D line~:P, ~D character~:P"
                        path converted (eq (buffer-line-ending b) :crlf)
                        (buffer-missing-eol b) lines chars)
-          (set-message ed "\"~A\" [New File]" path)))))
+          (set-message ed "\"~A\" [New File]" path))
+      (check-swap-on-open ed))))

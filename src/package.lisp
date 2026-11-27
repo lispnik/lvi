@@ -25,7 +25,8 @@
    #:region-start-line #:region-end-line
    #:vi-error #:motion-failed #:ex-error
    #:execute-ex-line #:run-insert #:register-get #:register-store
-   #:*operator-pending*))
+   #:*operator-pending*
+   #:in-editor #:call-in-editor))
 
 (defpackage #:lvi-user
   (:use #:cl #:lvi)

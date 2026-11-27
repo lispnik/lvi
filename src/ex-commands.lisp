@@ -6,7 +6,9 @@
 (in-package #:lvi)
 
 (defun quit-editor (ed)
-  (declare (ignore ed))
+  (remove-swap ed)
+  (let ((repl (editor-repl ed)))
+    (when repl (swank-close (repl-connection repl))))
   (throw 'quit-editor t))
 
 (defun ex-pathname (ed name)
@@ -160,8 +162,14 @@
   (when (buffer-modified-p (editor-buffer ed)) (execute-ex-line ed "w" :record nil))
   (quit-editor ed))
 
+(defun check-other-buffers (ed inv)
+  (let ((other (other-modified-buffer ed)))
+    (when (and other (not (exinv-bang inv)))
+      (ex-error "No write since last change for ~A (add ! to override)" (buffer-display-name other)))))
+
 (defex "quit" (:abbrev "q" :range :none :bang t) (ed inv)
   (check-unmodified ed inv)
+  (check-other-buffers ed inv)
   (let ((more (- (length (editor-files ed)) (editor-file-index ed) 1)))
     (when (and (plusp more) (not (exinv-bang inv)))
       (setf (editor-file-index ed) (1- (length (editor-files ed))))
@@ -170,9 +178,30 @@
 
 (defex "qall" (:abbrev "qa" :range :none :bang t) (ed inv)
   (check-unmodified ed inv)
+  (check-other-buffers ed inv)
   (quit-editor ed))
 
+(defun other-modified-buffer (ed)
+  (let ((alt (editor-alternate-buffer ed)))
+    (and alt (not (eq alt (editor-buffer ed))) (buffer-modified-p alt) alt)))
+
 (defex "edit" (:abbrev "e" :range :none :bang t) (ed inv)
+  (when (and (string= (trim-blanks (exinv-args inv)) "#") (editor-alternate-buffer ed))
+    (unless (or (exinv-bang inv) (not (buffer-modified-p (editor-buffer ed)))
+                (eq (buffer-kind (editor-alternate-buffer ed)) :repl))
+      (ex-error "No write since last change (add ! to override)"))
+    (return-from ex (switch-to-buffer ed (editor-alternate-buffer ed))))
+  (when (repl-buffer-p ed)
+    ;; Leaving the REPL for a file: keep the REPL as the alternate buffer.
+    (let ((name (file-arg ed (exinv-args inv))))
+      (unless name (ex-error "No file name"))
+      (let ((file-buffer (editor-alternate-buffer ed)))
+        (when (and file-buffer (buffer-pathname file-buffer)
+                   (string= name (namestring (buffer-pathname file-buffer))))
+          (return-from ex (switch-to-buffer ed file-buffer)))
+        (when (and file-buffer (buffer-modified-p file-buffer) (not (exinv-bang inv)))
+          (ex-error "No write since last change for ~A (add ! to override)" (buffer-display-name file-buffer))))
+      (return-from ex (edit-file ed name))))
   (let ((name (file-arg ed (exinv-args inv)))
         (b (editor-buffer ed)))
     (cond ((and name (buffer-pathname b) (string= name (namestring (buffer-pathname b))) (not (exinv-bang inv))
@@ -805,6 +834,20 @@ it with a single edit; marks on the range are put back on their lines."
         (table (mapping-table ed inv)))
     (unless (remhash keys table) (ex-error "No such mapping"))))
 
+;;; Recovery
+
+(defex "recover" (:abbrev "rec" :range :none :bang t) (ed inv)
+  (let ((name (file-arg ed (exinv-args inv))))
+    (when name
+      (unless (or (exinv-bang inv) (not (buffer-modified-p (editor-buffer ed))))
+        (ex-error "No write since last change (add ! to override)"))
+      (edit-file ed name))
+    (recover-buffer ed)))
+
+(defex "preserve" (:abbrev "pre" :range :none) (ed inv)
+  (let ((path (or (write-swap ed) (ex-error "Cannot write a swap file for this buffer"))))
+    (set-message ed "File preserved in ~A" path)))
+
 ;;; Abbreviations
 
 (defex "abbreviate" (:abbrev "ab" :range :none :bar nil) (ed inv)
@@ -881,7 +924,8 @@ it with a single edit; marks on the range are put back on their lines."
                        for r = (register-get ed ch)
                        when (and r (plusp (length (reg-text r))))
                          collect (format nil "\"~C   ~A" ch
-                                         (let ((t1 (substitute #\| #\Newline (reg-text r))))
+                                         (let ((t1 (keys-string (map 'list #'decode-key
+                                                                     (substitute #\| #\Newline (reg-text r))))))
                                            (subseq t1 0 (min 70 (length t1))))))))
 
 (defex "marks" (:range :none) (ed inv)

@@ -32,10 +32,11 @@
 
 (defmacro defex (name (&key abbrev (range :lines) bang (bar t) zero (default :current))
                  (ed inv) &body body)
-  "Define ex command NAME (a string). ABBREV is the shortest accepted prefix."
+  "Define ex command NAME (a string). ABBREV is the shortest accepted prefix.
+BODY can leave early with (return-from ex ...)."
   `(register-ex (make-excmd :name ,name :abbrev ,(or abbrev name)
                             :range ,range :bang ,bang :bar ,bar :zero ,zero :default ,default
-                            :fn (lambda (,ed ,inv) (declare (ignorable ,ed ,inv)) ,@body))))
+                            :fn (lambda (,ed ,inv) (declare (ignorable ,ed ,inv)) (block ex ,@body)))))
 
 (defun find-ex-command (name)
   (or (find name *ex-commands* :key #'excmd-name :test #'string=)

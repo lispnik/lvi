@@ -176,12 +176,18 @@
               (setf code (logior (ash code 6) (logand b #x3f)))))
           (or (ignore-errors (code-char code)) #\Replacement_Character)))))
 
-(defun terminal-read-key (term)
-  "Block for a key. Returns :resize when the window size changed."
-  (loop
+(defun terminal-read-key (term &key poll)
+  "Block for a key. Returns :resize when the window size changed. POLL, if
+given, is called with the seconds waited so far every 100 ms; a non-NIL
+result is returned in place of a key."
+  (loop with start = (get-internal-real-time)
+        do
     (when (terminal-resized term)
       (setf (terminal-resized term) nil)
       (return :resize))
+    (when poll
+      (let ((r (funcall poll (/ (- (get-internal-real-time) start) internal-time-units-per-second))))
+        (when r (return r))))
     (let ((b (terminal-read-byte term 0.1)))
       (when b
         (cond

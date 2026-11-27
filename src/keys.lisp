@@ -63,5 +63,18 @@
         ((= (char-code key) 127) "^?")
         (t (string key))))
 
+(defparameter *special-keys*
+  #(:up :down :left :right :home :end :page-up :page-down :insert :delete))
+
+(defun encode-key (key)
+  "Character for KEY in a register: special keys map to private-use characters."
+  (if (keywordp key)
+      (code-char (+ #xF700 (or (position key *special-keys*) 0)))
+      key))
+
+(defun decode-key (ch)
+  (let ((i (- (char-code ch) #xF700)))
+    (if (< -1 i (length *special-keys*)) (aref *special-keys* i) ch)))
+
 (defun keys-string (keys)
   (apply #'concatenate 'string (mapcar #'key-name keys)))

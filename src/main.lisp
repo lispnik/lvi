@@ -13,6 +13,8 @@
   -c cmd     run ex command cmd after loading the first file
   -R         readonly
   -u file    use file instead of ~~/.exrc (NONE for none)
+  -r         list swap files; with a file, recover it
+  --swank [PORT]  start a Swank server (default port 4005)
   --version  print version and exit
 "))
 
@@ -21,19 +23,25 @@
 
 (defun parse-arguments (args)
   "Returns a plist (:files :commands :readonly :init)."
-  (let ((files '()) (commands '()) (readonly nil) (init :default))
+  (let ((files '()) (commands '()) (readonly nil) (init :default) (recover nil) (swank nil))
     (loop while args do
       (let ((a (pop args)))
         (cond ((string= a "--version") (format t "lvi ~A~%" (lvi-version)) (uiop:quit 0))
               ((or (string= a "-h") (string= a "--help")) (usage) (uiop:quit 0))
               ((string= a "-R") (setf readonly t))
+              ((string= a "-r") (setf recover t))
+              ((string= a "--swank")
+               (setf swank (if (and args (every #'digit-char-p (first args)))
+                               (parse-integer (pop args))
+                               4005)))
               ((string= a "-c") (push (or (pop args) "") commands))
               ((string= a "-u") (setf init (or (pop args) "NONE")))
               ((string= a "--") (setf files (append (reverse args) files) args nil))
               ((string= a "+") (push "$" commands))
               ((and (plusp (length a)) (char= (char a 0) #\+)) (push (subseq a 1) commands))
               (t (push a files)))))
-    (list :files (nreverse files) :commands (nreverse commands) :readonly readonly :init init)))
+    (list :files (nreverse files) :commands (nreverse commands) :readonly readonly :init init
+          :recover recover :swank swank)))
 
 (defun load-init-files (ed init)
   (handler-case
@@ -61,11 +69,19 @@
   (let ((ed (make-instance 'editor)))
     (setf (editor-read-key-fn ed)
           (lambda (ed)
-            (loop
-              (let ((k (terminal-read-key term)))
-                (if (eq k :resize)
-                    (progn (refresh-terminal-size term) (redisplay ed))
-                    (return k)))))
+            (let ((idle-done nil))
+              (loop
+                (let ((k (terminal-read-key
+                          term :poll (lambda (elapsed)
+                                       (cond ((remote-pending-p) :remote)
+                                             ((and (not idle-done) (>= elapsed +swap-idle-seconds+))
+                                              (setf idle-done t)
+                                              :idle))))))
+                  (case k
+                    (:resize (refresh-terminal-size term) (redisplay ed))
+                    (:remote (run-remote-calls ed) (redisplay ed))
+                    (:idle (swap-idle ed))
+                    (t (return k)))))))
           (editor-key-pending-fn ed)
           (lambda (ed &key (timeout 0))
             (declare (ignore ed))
@@ -109,8 +125,21 @@
   (catch 'quit-editor
     (loop (editor-step ed))))
 
+(defun install-fatal-signal-handlers ()
+  "On SIGHUP or SIGTERM, preserve the buffer in its swap file and exit."
+  (dolist (sig (list sb-unix:sighup sb-unix:sigterm))
+    (sb-sys:enable-interrupt sig
+                             (lambda (signal info context)
+                               (declare (ignore signal info context))
+                               (ignore-errors (when *editor* (write-swap *editor*)))
+                               (ignore-errors (when *terminal* (terminal-stop *terminal*)))
+                               (sb-ext:exit :code 1 :abort t)))))
+
 (defun main (&optional (args (uiop:command-line-arguments)))
   (let ((options (parse-arguments args)))
+    (when (and (getf options :recover) (null (getf options :files)))
+      (format t "~{~A~%~}" (list-swap-files))
+      (uiop:quit 0))
     (unless (= 1 (sb-unix:unix-isatty 0))
       (format *error-output* "lvi: standard input is not a terminal~%")
       (uiop:quit 1))
@@ -120,7 +149,10 @@
            (*terminal* term)
            (ed (make-terminal-editor term))
            (*editor* ed))
+      (setf (symbol-value '*editor*) ed
+            *editor-thread* sb-thread:*current-thread*)
       (install-signal-handlers)
+      (install-fatal-signal-handlers)
       (terminal-start term)
       (unwind-protect
            (progn
@@ -131,8 +163,14 @@
              (let ((files (getf options :files)))
                (setf (editor-files ed) files)
                (when files
-                 (handler-case (edit-file ed (first files))
+                 (handler-case (progn (edit-file ed (first files))
+                                      (when (getf options :recover) (recover-buffer ed)))
                    (vi-error (e) (set-error-message ed (vi-error-message e))))))
+             (unless (getf options :files) (choose-swap-path ed))
+             (when (getf options :swank)
+               (handler-case (set-message ed "Swank server listening on port ~D"
+                                          (start-swank-server (getf options :swank)))
+                 (error (e) (set-error-message ed (format nil "Swank: ~A" e)))))
              (dolist (c (getf options :commands))
                (handler-case (execute-ex-line ed (if (and (plusp (length c)) (char= (char c 0) #\/))
                                                       c c)

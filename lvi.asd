@@ -9,7 +9,9 @@
   :license "MIT"
   :version "0.1.0"
   :depends-on ("cl-ppcre"
-               (:require "sb-posix"))
+               "swank"
+               (:require "sb-posix")
+               (:require "sb-bsd-sockets"))
   :pathname "src/"
   :serial t
   :components ((:file "package")
@@ -21,6 +23,7 @@
                (:file "buffer")
                (:file "files")
                (:file "editor")
+               (:file "remote")
                (:file "registers")
                (:file "regex")
                (:file "bindings")
@@ -36,6 +39,8 @@
                (:file "commands")
                (:file "ex-parse")
                (:file "ex-commands")
+               (:file "swap")
+               (:file "repl")
                (:file "terminal")
                (:file "display")
                (:file "main"))
@@ -61,7 +66,8 @@
                (:file "visual-tests")
                (:file "ex-tests")
                (:file "file-tests")
-               (:file "display-tests"))
+               (:file "display-tests")
+               (:file "extra-tests"))
   :perform (test-op (o c)
              (unless (uiop:symbol-call :lvi-tests :run-all)
                (error "lvi tests failed"))))

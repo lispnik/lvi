@@ -285,6 +285,11 @@ when the keys repeat SELF-KEYS (dd, cc, g~~)."
         (b (cmd-binding cmd)))
     (cond ((cmd-operator cmd)
            (with-change-group (ed) (execute-operator ed cmd)))
+          ((and (motion-p b) (eq (motion-name b) 'next-line-start) (repl-buffer-p ed)
+                (current-repl ed) (>= (cursor-offset ed) (line-start (editor-buffer ed)
+                                                                     (offset-line (editor-buffer ed)
+                                                                                  (repl-input-start (current-repl ed))))))
+           (repl-submit ed))
           ((motion-p b)
            (move-by-motion ed b (cmd-count cmd) (cmd-char cmd)))
           ((command-p b)
@@ -321,7 +326,8 @@ when the keys repeat SELF-KEYS (dd, cc, g~~)."
 
 (defun editor-step (ed)
   "Read and execute one normal-mode command, reporting errors in the editor."
-  (handler-case (execute-next-command ed)
+  (handler-case (progn (execute-next-command ed)
+                      (swap-after-command ed))
     (vi-error (e)
       (recover-from-error ed)
       (when (vi-error-bell e) (ring-bell ed))

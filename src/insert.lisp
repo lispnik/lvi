@@ -93,7 +93,11 @@
             (return (nreverse keys)))
           (handler-case
               (cond
-                ((key-enter-p k) (insert-newline ed) (setf replaced '()))
+                ((key-enter-p k)
+                 (if (repl-buffer-p ed) (repl-enter ed) (insert-newline ed))
+                 (setf replaced '()))
+                ((and (repl-buffer-p ed) (current-repl ed) (member k (list (ctrl #\p) (ctrl #\n))))
+                 (repl-history-step ed (if (eql k (ctrl #\p)) 1 -1)))
                 ((key-backspace-p k)
                  (cond ((and replace replaced)
                         (let ((orig (pop replaced)))

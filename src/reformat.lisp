@@ -133,7 +133,8 @@
 (defun lisp-indent-lines (ed l1 l2)
   (let ((b (editor-buffer ed))
         (st (make-lstate)))
-    (loop for l from (toplevel-start b l1) to l2
+    ;; Start at a top-level form above L1: L1 itself is being reindented.
+    (loop for l from (if (plusp l1) (toplevel-start b (1- l1)) 0) to l2
           do (when (and (>= l l1) (not (string-blank-p (line-text b l))))
                (let ((ind (lisp-line-indent st)))
                  (when ind (set-line-indent b l ind))))

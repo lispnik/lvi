@@ -9,10 +9,12 @@
 
 (in-package #:lvi)
 
-(defstruct (tracker (:constructor make-tracker (offset)))
-  "An offset that moves with edits. Invalidated when its whole line is deleted."
+(defstruct (tracker (:constructor make-tracker (offset &optional left)))
+  "An offset that moves with edits. Invalidated when its whole line is deleted.
+A LEFT tracker stays put when text is inserted exactly at it."
   (offset 0 :type fixnum)
-  (valid t))
+  (valid t)
+  (left nil))
 
 (defclass buffer ()
   ((text :initform +empty-rope+ :accessor buffer-text)
@@ -26,6 +28,8 @@
    (line-ending :initform :lf :accessor buffer-line-ending)
    (missing-eol :initform nil :accessor buffer-missing-eol)
    (mtime :initform nil :accessor buffer-mtime)
+   (kind :initform :file :accessor buffer-kind :documentation ":file or :repl")
+   (saved-cursor :initform nil :accessor buffer-saved-cursor)
    (cache-root :initform nil)
    (cache-line :initform -1)
    (cache-string :initform "")))
@@ -48,7 +52,8 @@
     b))
 
 (defun buffer-modified-p (b)
-  (not (eq (buffer-text b) (buffer-saved-text b))))
+  (and (eq (buffer-kind b) :file)
+       (not (eq (buffer-text b) (buffer-saved-text b)))))
 
 (defun mark-buffer-saved (b)
   (setf (buffer-saved-text b) (buffer-text b)))
@@ -212,8 +217,8 @@ large chunks. Stops and returns the first non-NIL value FN returns."
 (defun remove-tracker-set (b ts)
   (setf (buffer-tracker-sets b) (remove ts (buffer-tracker-sets b))))
 
-(defun add-tracker (b offset)
-  (let ((tr (make-tracker offset)))
+(defun add-tracker (b offset &optional left)
+  (let ((tr (make-tracker offset left)))
     (push tr (buffer-trackers b))
     tr))
 
@@ -240,6 +245,7 @@ large chunks. Stops and returns the first non-NIL value FN returns."
         (let ((m (tracker-offset tr)))
           (cond ((and (< start end) (<= start m end) (line-deleted-p old start end m))
                  (setf (tracker-valid tr) nil))
+                ((and (= m start end) (tracker-left tr)))
                 ((>= m end) (setf (tracker-offset tr) (+ m delta)))
                 ((> m start) (setf (tracker-offset tr) start))))))
     (dolist (ts (buffer-tracker-sets b))
