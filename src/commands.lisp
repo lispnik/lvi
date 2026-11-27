@@ -212,7 +212,7 @@
 
 ;;; Scrolling
 
-(defun text-rows (ed) (max 1 (1- (editor-rows ed))))
+(defun text-rows (ed) (editor-text-rows ed))
 
 (defun scroll-lines (ed n)
   "Scroll the window by N lines, keeping the cursor on screen."

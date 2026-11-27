@@ -43,6 +43,7 @@
                (:file "swap")
                (:file "repl")
                (:file "terminal")
+               (:file "statusline")
                (:file "display")
                (:file "main"))
   :build-operation "program-op"

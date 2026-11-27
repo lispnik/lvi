@@ -72,3 +72,8 @@
   :default "defun,defmacro,defmethod,defgeneric,defvar,defparameter,defconstant,defstruct,defclass,deftype,define-condition,lambda,let,let*,flet,labels,macrolet,symbol-macrolet,when,unless,do,do*,dolist,dotimes,case,ecase,ccase,typecase,etypecase,ctypecase,handler-case,handler-bind,restart-case,unwind-protect,block,catch,progn,prog1,prog2,multiple-value-bind,destructuring-bind,eval-when,tagbody"
   :doc "Forms whose bodies = indents by 2 (plus any def* and with-* form).")
 (defoption swapfile :default t :abbrev "swf" :doc "Keep a swap file for crash recovery.")
+(defoption laststatus :type (integer 0 2) :default 1 :abbrev "ls"
+  :doc "Status line: 0 never, 1 when a REPL buffer exists too, 2 always.")
+(defoption statusline :type string :abbrev "stl"
+  :default " %f %m%r%=%y %R  %l,%c%V  %P "
+  :doc "Status line format: %f %F %t %m %r %y %l %L %c %v %V %p %P %S %R %= %% %{lisp}.")

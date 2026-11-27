@@ -8,9 +8,10 @@
 
 (in-package #:lvi)
 
-;;; Attributes: 0 normal, 1 visual, 2 search match, 3 error, 4 filler (~ @), 5 line number
+;;; Attributes: 0 normal, 1 visual, 2 search match, 3 error, 4 filler (~ @), 5 line number,
+;;; 6 status line
 (defparameter *attr-sgr*
-  (vector "0" "0;7" "0;30;43" "0;97;41" "0;34" "0;33"))
+  (vector "0" "0;7" "0;30;43" "0;97;41" "0;34" "0;33" "0;1;7"))
 
 (defstruct (grid (:constructor %make-grid))
   (rows 0 :type fixnum)
@@ -142,7 +143,7 @@ each character starts. Returns (values cells attrs starts)."
 (defun last-visible-line (ed)
   "Last buffer line wholly visible in the window."
   (let* ((b (editor-buffer ed))
-         (rows (max 1 (1- (editor-rows ed))))
+         (rows (editor-text-rows ed))
          (width (text-width ed))
          (used 0)
          (line (window-top ed)))
@@ -154,7 +155,7 @@ each character starts. Returns (values cells attrs starts)."
 
 (defun scroll-to-cursor (ed)
   (let* ((b (editor-buffer ed))
-         (rows (max 1 (1- (editor-rows ed))))
+         (rows (editor-text-rows ed))
          (width (text-width ed))
          (cl (cursor-line ed))
          (so (min (option :scrolloff) (floor (1- rows) 2)))
@@ -200,7 +201,7 @@ each character starts. Returns (values cells attrs starts)."
                (unless (eq cl :combining)
                  (dolist (c cl) (grid-put g row col c attr) (incf col)))))
     (let ((end col))
-      (when (and (option :ruler) (not cmdline))
+      (when (and (option :ruler) (not cmdline) (not (statusline-visible-p ed)))
         (let* ((s (current-line-text ed))
                (c (cursor-col ed))
                (v (1+ (vcol-of s c)))
@@ -219,7 +220,7 @@ each character starts. Returns (values cells attrs starts)."
   (scroll-to-cursor ed)
   (let* ((rows (editor-rows ed))
          (cols (editor-cols ed))
-         (text-rows (max 1 (1- rows)))
+         (text-rows (editor-text-rows ed))
          (g (make-grid rows cols))
          (b (editor-buffer ed))
          (nw (number-width ed))
@@ -260,6 +261,10 @@ each character starts. Returns (values cells attrs starts)."
           (incf r height)
           (incf line))))
     (loop for rr from r below text-rows do (grid-put g rr 0 #\~ 4))
+    (when (statusline-visible-p ed)
+      (loop for ch across (statusline-text ed cols)
+            for c from 0
+            do (grid-put g text-rows c ch 6)))
     (multiple-value-bind (cr cc) (render-status ed g)
       (when cr (setf cur-r cr cur-c cc)))
     (values g cur-r cur-c)))

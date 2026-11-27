@@ -27,7 +27,8 @@
    #:execute-ex-line #:run-insert #:register-get #:register-store
    #:*operator-pending*
    #:in-editor #:call-in-editor
-   #:defhook #:add-hook #:remove-hook #:run-hooks))
+   #:defhook #:add-hook #:remove-hook #:run-hooks
+   #:*statusline-function*))
 
 (defpackage #:lvi-user
   (:use #:cl #:lvi)

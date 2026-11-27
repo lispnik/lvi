@@ -87,3 +87,49 @@
         (let ((s (get-output-stream-string out)))
           (is (search (format nil "~C[1;2H" #\Esc) s))
           (is (not (search (format nil "~C[2J" #\Esc) s))))))))
+
+(test status-line
+  (let* ((ed (make-test-editor (nl "|abc" "def") :rows 6 :cols 40)))
+    (setf (lvi:option :laststatus) 2)
+    (lvi::buffer-replace (lvi:editor-buffer ed) 0 0 "x")
+    (let* ((g (lvi::render ed))
+           (status (lvi::grid-row-string g 4)))
+      (is (search "[No Name] [+]" status))
+      (is (search "1,1" status))
+      (is (search "All" status))
+      (is (= 6 (aref (lvi::grid-attrs g) (* 4 40))))
+      (is (string= "~" (string-right-trim " " (lvi::grid-row-string g 3))))
+      ;; The ruler moves into the status line.
+      (is (not (search "1,1" (lvi::grid-row-string g 5)))))))
+
+(test status-line-hidden-by-default
+  (let* ((ed (make-test-editor "|abc" :rows 4 :cols 40))
+         (g (lvi::render ed)))
+    (is (not (lvi::statusline-visible-p ed)))
+    (is (search "1,1" (lvi::grid-row-string g 3)))))
+
+(test status-line-format-items
+  (let ((ed (make-test-editor (format nil "~C|ab~%cd" #\Tab) :rows 6 :cols 40)))
+    (setf (lvi:option :statusline) "%l/%L %c%V %S|%=%{(+ 1 2)}|%5l|%-3l|%%")
+    (is (string= (format nil "1/2 2-9 NORMAL|~A3|    1|1  |%" (make-string 12 :initial-element #\Space))
+                 (lvi::statusline-text ed 40)))
+    (setf (lvi:option :statusline) "%{(error \"x\")}")
+    (is (search "[error]" (lvi::statusline-text ed 20)))))
+
+(test status-line-truncates-left
+  (let ((ed (make-test-editor "|abc" :rows 6 :cols 10)))
+    (setf (lvi:option :statusline) "abcdefghijklmnop%=XY")
+    (is (string= "<lmnopXY" (string-right-trim " " (subseq (lvi::statusline-text ed 8) 0 8))))))
+
+(test status-line-takes-a-text-row
+  (let* ((text (format nil "~{~A~^~%~}" (loop for i from 1 to 30 collect (princ-to-string i))))
+         (ed (run-keys text ":set ls=2<CR>G" :rows 6 :cols 10)))
+    (lvi::render ed)
+    (is (= 4 (lvi::editor-text-rows ed)))
+    (is (= 26 (lvi::window-top ed)))))
+
+(test statusline-function-overrides
+  (let ((ed (make-test-editor "|abc" :rows 6 :cols 10)))
+    (setf (lvi:option :laststatus) 2)
+    (let ((lvi:*statusline-function* (lambda (e) (declare (ignore e)) "custom")))
+      (is (string= "custom    " (lvi::statusline-text ed 10))))))
