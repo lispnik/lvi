@@ -1,0 +1,872 @@
+;;;; ex-commands.lisp — the ex command set
+;;;;
+;;;; SPDX-License-Identifier: MIT
+;;;; Copyright (C) 2026 Matthew Kennedy <burnsidemk@gmail.com>
+
+(in-package #:lvi)
+
+(defun quit-editor (ed)
+  (declare (ignore ed))
+  (throw 'quit-editor t))
+
+(defun ex-pathname (ed name)
+  "Expand % (current file) and # (alternate file) in NAME."
+  (let ((cur (buffer-pathname (editor-buffer ed)))
+        (alt (editor-alternate-file ed)))
+    (with-output-to-string (out)
+      (loop with i = 0 while (< i (length name))
+            do (let ((ch (char name i)))
+                 (cond ((and (char= ch #\\) (< (1+ i) (length name)))
+                        (write-char (char name (1+ i)) out) (incf i 2))
+                       ((char= ch #\%)
+                        (unless cur (ex-error "No file name to substitute for \"%\""))
+                        (write-string (namestring cur) out) (incf i))
+                       ((char= ch #\#)
+                        (unless alt (ex-error "No alternate file name to substitute for \"#\""))
+                        (write-string (namestring alt) out) (incf i))
+                       (t (write-char ch out) (incf i))))))))
+
+(defun expand-tilde (name)
+  (if (and (plusp (length name)) (char= (char name 0) #\~))
+      (concatenate 'string (string-right-trim "/" (namestring (user-homedir-pathname)))
+                   (subseq name 1))
+      name))
+
+(defun file-arg (ed args)
+  (and (plusp (length args)) (expand-tilde (ex-pathname ed (trim-blanks args)))))
+
+;;; Shell
+
+(defun expand-shell-command (ed command)
+  "Expand ! (previous command) and % / # in a shell command."
+  (let ((expanded (with-output-to-string (out)
+                    (loop with i = 0 while (< i (length command))
+                          do (let ((ch (char command i)))
+                               (cond ((and (char= ch #\\) (< (1+ i) (length command)))
+                                      (write-char (char command (1+ i)) out) (incf i 2))
+                                     ((char= ch #\!)
+                                      (write-string (or (editor-last-shell ed)
+                                                        (ex-error "No previous command"))
+                                                    out)
+                                      (incf i))
+                                     ((find ch "%#")
+                                      (write-string (ex-pathname ed (string ch)) out) (incf i))
+                                     (t (write-char ch out) (incf i))))))))
+    (setf (editor-last-shell ed) expanded)
+    expanded))
+
+(defun run-shell-capture (command &optional input)
+  "Run COMMAND with the shell, returning its output (stdout and stderr) as a string."
+  (multiple-value-bind (out err code)
+      (uiop:run-program (list (option :shell) "-c" command)
+                        :input (and input (make-string-input-stream input))
+                        :output :string :error-output :output
+                        :ignore-error-status t)
+    (declare (ignore err))
+    (values out code)))
+
+(defun shell-output-lines (output)
+  (let ((lines (split-lines output)))
+    (if (and lines (string= (car (last lines)) "")) (butlast lines) lines)))
+
+(defun filter-lines (ed l1 l2 command)
+  "Replace lines L1..L2 with the output of COMMAND run on them."
+  (let* ((b (editor-buffer ed))
+         (input (concatenate 'string (lines-text b l1 l2) (string #\Newline)))
+         (output (run-shell-capture command input))
+         (lines (shell-output-lines output)))
+    (if lines
+        (buffer-replace b (line-start b l1) (line-end b l2) (join-lines lines))
+        (delete-lines ed l1 l2))
+    (goto-line-first-nonblank ed (min l1 (last-line b)))
+    (report-lines ed (max (length lines) (1+ (- l2 l1))) "filtered")))
+
+(defun run-shell-command (ed command)
+  "Run COMMAND interactively on the terminal, or capture its output when headless."
+  (if (editor-shell-fn ed)
+      (funcall (editor-shell-fn ed) command)
+      (show-lines ed (shell-output-lines (run-shell-capture command)))))
+
+;;; Files and quitting
+
+(defun check-unmodified (ed inv)
+  (when (and (buffer-modified-p (editor-buffer ed)) (not (exinv-bang inv)))
+    (ex-error "No write since last change (add ! to override)")))
+
+(defun write-command (ed inv &key quit-after)
+  (let* ((b (editor-buffer ed))
+         (args (exinv-args inv))
+         (whole (and (= (exinv-line1 inv) 0) (= (exinv-line2 inv) (last-line b)))))
+    (cond
+      ((and (plusp (length args)) (char= (char args 0) #\!))
+       (let ((command (expand-shell-command ed (subseq args 1))))
+         (if (editor-shell-fn ed)
+             (funcall (editor-shell-fn ed) command
+                      (concatenate 'string (lines-text b (exinv-line1 inv) (exinv-line2 inv))
+                                   (string #\Newline)))
+             (show-lines ed (shell-output-lines
+                             (run-shell-capture command
+                                                (concatenate 'string (lines-text b (exinv-line1 inv) (exinv-line2 inv))
+                                                             (string #\Newline))))))))
+      (t
+       (let* ((append (string-prefix-p ">>" args))
+              (name (file-arg ed (if append (subseq args 2) args)))
+              (path (or name (and (buffer-pathname b) (namestring (buffer-pathname b)))
+                        (ex-error "No file name")))
+              (current (and (buffer-pathname b)
+                            (string= path (namestring (buffer-pathname b))))))
+         (when (and (option :readonly) current (not (exinv-bang inv)))
+           (ex-error "'readonly' option is set (add ! to override)"))
+         (when (and name (not current) (not append) (probe-file path) (not (exinv-bang inv)))
+           (ex-error "File exists (add ! to override)"))
+         (when (and current (not whole) (not append) (not (exinv-bang inv)))
+           (ex-error "Use ! to write partial buffer"))
+         (when (and current whole (buffer-mtime b) (not (exinv-bang inv))
+                    (let ((m (file-mtime path))) (and m (/= m (buffer-mtime b)))))
+           (ex-error "File changed since reading it (add ! to override)"))
+         (multiple-value-bind (lines bytes)
+             (handler-case (write-buffer-lines b path (exinv-line1 inv) (exinv-line2 inv)
+                                               :append append :whole whole)
+               (error (e) (ex-error "Can't write ~A: ~A" path e)))
+           (unless (buffer-pathname b) (setf (buffer-pathname b) (pathname path)))
+           (when (and whole (or current (null name) (string= path (namestring (buffer-pathname b)))))
+             (mark-buffer-saved b)
+             (setf (buffer-mtime b) (file-mtime path)))
+           (set-message ed "\"~A\" ~:[~;[New] ~]~D line~:P, ~D byte~:P ~:[written~;appended~]"
+                        path nil lines bytes append)))))
+    (when quit-after (quit-editor ed))))
+
+(defex "write" (:abbrev "w" :bang t :bar nil :default :all) (ed inv)
+  (write-command ed inv))
+
+(defex "wq" (:abbrev "wq" :bang t :default :all) (ed inv)
+  (write-command ed inv)
+  (execute-ex-line ed (if (exinv-bang inv) "q!" "q") :record nil))
+
+(defex "wall" (:abbrev "wa" :range :none) (ed inv)
+  (when (buffer-modified-p (editor-buffer ed))
+    (execute-ex-line ed "w" :record nil)))
+
+(defex "wqall" (:abbrev "wqa" :range :none :bang t) (ed inv)
+  (execute-ex-line ed "w" :record nil)
+  (quit-editor ed))
+
+(defex "xit" (:abbrev "x" :bang t :default :all) (ed inv)
+  (when (or (buffer-modified-p (editor-buffer ed)) (plusp (length (exinv-args inv))))
+    (write-command ed inv))
+  (quit-editor ed))
+
+(defex "xall" (:abbrev "xa" :range :none :bang t) (ed inv)
+  (when (buffer-modified-p (editor-buffer ed)) (execute-ex-line ed "w" :record nil))
+  (quit-editor ed))
+
+(defex "quit" (:abbrev "q" :range :none :bang t) (ed inv)
+  (check-unmodified ed inv)
+  (let ((more (- (length (editor-files ed)) (editor-file-index ed) 1)))
+    (when (and (plusp more) (not (exinv-bang inv)))
+      (setf (editor-file-index ed) (1- (length (editor-files ed))))
+      (ex-error "~D more file~:P to edit" more)))
+  (quit-editor ed))
+
+(defex "qall" (:abbrev "qa" :range :none :bang t) (ed inv)
+  (check-unmodified ed inv)
+  (quit-editor ed))
+
+(defex "edit" (:abbrev "e" :range :none :bang t) (ed inv)
+  (let ((name (file-arg ed (exinv-args inv)))
+        (b (editor-buffer ed)))
+    (cond ((and name (buffer-pathname b) (string= name (namestring (buffer-pathname b))) (not (exinv-bang inv))
+                (not (buffer-modified-p b)))
+           (file-info-message ed))
+          (t
+           (check-unmodified ed inv)
+           (let ((path (or name (and (buffer-pathname b) (namestring (buffer-pathname b)))
+                           (ex-error "No file name"))))
+             (edit-file ed path))))))
+
+(defex "file" (:abbrev "f" :range :none) (ed inv)
+  (let ((name (file-arg ed (exinv-args inv))))
+    (when name
+      (setf (editor-alternate-file ed) (buffer-pathname (editor-buffer ed))
+            (buffer-pathname (editor-buffer ed)) (pathname name)
+            (buffer-saved-text (editor-buffer ed)) nil))
+    (file-info-message ed)))
+
+(defun goto-file-index (ed inv index)
+  (check-unmodified ed inv)
+  (let ((files (editor-files ed)))
+    (unless (< -1 index (length files)) (ex-error "No more files"))
+    (setf (editor-file-index ed) index)
+    (edit-file ed (nth index files))))
+
+(defex "next" (:abbrev "n" :range :none :bang t) (ed inv)
+  (let ((args (trim-blanks (exinv-args inv))))
+    (if (plusp (length args))
+        (progn (check-unmodified ed inv)
+               (setf (editor-files ed) (split-sequence-blanks args))
+               (goto-file-index ed inv 0))
+        (goto-file-index ed inv (1+ (editor-file-index ed))))))
+
+(defex "previous" (:abbrev "prev" :range :none :bang t) (ed inv)
+  (goto-file-index ed inv (1- (editor-file-index ed))))
+
+(defex "Next" (:abbrev "N" :range :none :bang t) (ed inv)
+  (goto-file-index ed inv (1- (editor-file-index ed))))
+
+(defex "rewind" (:abbrev "rew" :range :none :bang t) (ed inv)
+  (goto-file-index ed inv 0))
+
+(defex "args" (:abbrev "ar" :range :none) (ed inv)
+  (let ((files (editor-files ed)))
+    (if (null files)
+        (set-message ed "No argument list")
+        (set-message ed "~{~A~^ ~}"
+                     (loop for f in files for i from 0
+                           collect (if (= i (editor-file-index ed)) (format nil "[~A]" f) f))))))
+
+(defun split-sequence-blanks (string)
+  (loop with i = 0 with n = (length string)
+        do (setf i (skip-blanks string i))
+        while (< i n)
+        collect (let ((j (or (position-if #'blankp string :start i) n)))
+                  (prog1 (subseq string i j) (setf i j)))))
+
+(defex "read" (:abbrev "r" :zero t :bar nil) (ed inv)
+  (let* ((args (exinv-args inv))
+         (b (editor-buffer ed))
+         (after (exinv-line2 inv))
+         (text (if (and (plusp (length args)) (char= (char args 0) #\!))
+                   (join-lines (shell-output-lines
+                                (run-shell-capture (expand-shell-command ed (subseq args 1)))))
+                   (let ((name (or (file-arg ed args)
+                                   (and (buffer-pathname b) (namestring (buffer-pathname b)))
+                                   (ex-error "No file name"))))
+                     (unless (probe-file name) (ex-error "Can't open file ~A" name))
+                     (nth-value 0 (file-text-to-buffer-text
+                                   (decode-text (read-file-octets name))))))))
+    (if (minusp after)
+        (buffer-replace b 0 0 (concatenate 'string text (string #\Newline)))
+        (buffer-replace b (line-end b after) (line-end b after)
+                        (concatenate 'string (string #\Newline) text)))
+    (goto-line-first-nonblank ed (1+ after))))
+
+(defex "cd" (:range :none) (ed inv)
+  (let* ((args (trim-blanks (exinv-args inv)))
+         (dir (if (string= args "") (namestring (user-homedir-pathname)) (expand-tilde args))))
+    (handler-case
+        (progn (sb-posix:chdir dir)
+               (setf *default-pathname-defaults* (uiop:ensure-directory-pathname (sb-posix:getcwd)))
+               (set-message ed "~A" (sb-posix:getcwd)))
+      (error () (ex-error "Can't find directory \"~A\"" dir)))))
+
+(defex "pwd" (:range :none) (ed inv)
+  (set-message ed "~A" (sb-posix:getcwd)))
+
+;;; Line editing
+
+(defex "delete" (:abbrev "d") (ed inv)
+  (multiple-value-bind (reg count) (ex-count-args inv)
+    (multiple-value-bind (l1 l2) (ex-count-range ed inv count)
+      (let ((b (editor-buffer ed)))
+        (register-store ed reg (lines-text b l1 l2) t :kind :delete)
+        (delete-lines ed l1 l2)
+        (report-lines ed (1+ (- l2 l1)) "fewer")))))
+
+(defex "yank" (:abbrev "y") (ed inv)
+  (multiple-value-bind (reg count) (ex-count-args inv)
+    (multiple-value-bind (l1 l2) (ex-count-range ed inv count)
+      (register-store ed reg (lines-text (editor-buffer ed) l1 l2) t)
+      (report-lines ed (1+ (- l2 l1)) "yanked"))))
+
+(defex "put" (:abbrev "pu" :range :line :zero t :bang t) (ed inv)
+  (let* ((args (trim-blanks (exinv-args inv)))
+         (reg (and (plusp (length args)) (char args 0)))
+         (r (or (register-get ed reg) (ex-error "Nothing in register ~A" (or reg "\""))))
+         (b (editor-buffer ed))
+         (line (if (exinv-bang inv) (1- (exinv-line2 inv)) (exinv-line2 inv))))
+    (if (minusp line)
+        (buffer-replace b 0 0 (concatenate 'string (reg-text r) (string #\Newline)))
+        (buffer-replace b (line-end b line) (line-end b line)
+                        (concatenate 'string (string #\Newline) (reg-text r))))
+    (goto-line-first-nonblank ed (+ line (count #\Newline (reg-text r)) 1))))
+
+(defun ex-target-line (ed inv)
+  "Parse the destination address of :m / :co. Returns a 0-based line, -1 for 0."
+  (let ((target (nth-value 0 (parse-address ed (exinv-args inv) 0))))
+    (unless target (ex-error "Destination address required"))
+    (unless (<= 0 target (line-count (editor-buffer ed))) (ex-error "Invalid address"))
+    (1- target)))
+
+(defun insert-lines-after (ed line text)
+  (let ((b (editor-buffer ed)))
+    (if (minusp line)
+        (buffer-replace b 0 0 (concatenate 'string text (string #\Newline)))
+        (buffer-replace b (line-end b line) (line-end b line)
+                        (concatenate 'string (string #\Newline) text)))))
+
+(defex "move" (:abbrev "m") (ed inv)
+  (let* ((b (editor-buffer ed))
+         (l1 (exinv-line1 inv)) (l2 (exinv-line2 inv))
+         (target (ex-target-line ed inv))
+         (n (1+ (- l2 l1))))
+    (when (and (>= target l1) (< target l2)) (ex-error "Can't move lines into themselves"))
+    (if (= target l2)
+        (goto-line-first-nonblank ed l2)
+        (let ((text (lines-text b l1 l2)))
+          (if (> target l2)
+              (progn (insert-lines-after ed target text)
+                     (delete-lines ed l1 l2)
+                     (goto-line-first-nonblank ed target))
+              (progn (delete-lines ed l1 l2)
+                     (insert-lines-after ed target text)
+                     (goto-line-first-nonblank ed (+ target n))))
+          (report-lines ed n "moved")))))
+
+(defex "copy" (:abbrev "co") (ed inv)
+  (let* ((text (lines-text (editor-buffer ed) (exinv-line1 inv) (exinv-line2 inv)))
+         (target (ex-target-line ed inv)))
+    (insert-lines-after ed target text)
+    (goto-line-first-nonblank ed (+ target 1 (- (exinv-line2 inv) (exinv-line1 inv))))))
+
+(defex "t" (:abbrev "t") (ed inv)
+  (funcall (excmd-fn (find-ex-command "copy")) ed inv))
+
+(defex "join" (:abbrev "j" :bang t) (ed inv)
+  (multiple-value-bind (reg count) (ex-count-args inv)
+    (declare (ignore reg))
+    (let* ((l1 (exinv-line1 inv))
+           (l2 (if count (+ (exinv-line2 inv) count -1)
+                   (if (= (exinv-naddr inv) 2) (exinv-line2 inv) (1+ l1))))
+           (l2 (min l2 (last-line (editor-buffer ed)))))
+      (when (> l2 l1)
+        (join-lines-at ed l1 (1+ (- l2 l1)) :spaces (not (exinv-bang inv)))))))
+
+(defun ex-shift (ed inv amount)
+  (let* ((args (exinv-args inv))
+         (extra (length (string-right-trim "0123456789 " args)))
+         (amount (* amount (1+ (count-if (lambda (c) (find c "<>")) args :end extra))))
+         (count (parse-integer args :start extra :junk-allowed t)))
+    (multiple-value-bind (l1 l2) (ex-count-range ed inv count)
+      (shift-lines ed l1 l2 amount))))
+
+(defex ">" () (ed inv) (ex-shift ed inv 1))
+(defex "<" () (ed inv) (ex-shift ed inv -1))
+
+(defex "mark" (:abbrev "ma" :range :line) (ed inv)
+  (let ((args (trim-blanks (exinv-args inv))))
+    (unless (and (= (length args) 1) (or (alpha-char-p (char args 0)) (find (char args 0) "'`")))
+      (ex-error "Argument required"))
+    (set-mark (editor-buffer ed) (if (char= (char args 0) #\`) #\' (char args 0))
+              (line-start (editor-buffer ed) (exinv-line2 inv)))))
+
+(defex "k" (:range :line) (ed inv)
+  (funcall (excmd-fn (find-ex-command "mark")) ed inv))
+
+(defex "undo" (:abbrev "u" :range :none) (ed inv) (undo ed))
+(defex "redo" (:abbrev "red" :range :none) (ed inv) (redo ed))
+
+;;; Printing
+
+(defun print-lines (ed inv style)
+  (let ((b (editor-buffer ed)))
+    (multiple-value-bind (reg count) (ex-count-args inv)
+      (declare (ignore reg))
+      (multiple-value-bind (l1 l2) (ex-count-range ed inv count)
+        (show-lines ed (loop for l from l1 to l2
+                             for s = (line-text b l)
+                             collect (ecase style
+                                       (:print s)
+                                       (:number (format nil "~6D  ~A" (1+ l) s))
+                                       (:list (concatenate 'string
+                                                           (with-output-to-string (out)
+                                                             (loop for ch across s
+                                                                   do (cond ((char= ch #\Tab) (write-string "^I" out))
+                                                                            ((< (char-code ch) 32) (format out "^~C" (code-char (+ 64 (char-code ch)))))
+                                                                            ((char= ch #\$) (write-string "\\$" out))
+                                                                            (t (write-char ch out)))))
+                                                           "$")))))
+        (goto-line-first-nonblank ed l2)))))
+
+(defex "print" (:abbrev "p") (ed inv) (print-lines ed inv :print))
+(defex "number" (:abbrev "nu") (ed inv) (print-lines ed inv :number))
+(defex "#" () (ed inv) (print-lines ed inv :number))
+(defex "list" (:abbrev "l") (ed inv) (print-lines ed inv :list))
+
+(defex "=" (:default :last) (ed inv)
+  (set-message ed "~D" (1+ (exinv-line2 inv))))
+
+;;; Substitute
+
+(defun parse-delimited-args (args)
+  "Split \"/pat/rep/flags\" into (values pattern replacement flags delimiter)."
+  (let ((delim (char args 0)))
+    (when (or (alphanumericp delim) (find delim "\\\"| "))
+      (ex-error "Regular expressions can't be delimited by letters"))
+    (let* ((e1 (find-delimited args 1 delim))
+           (pat (unescape-delimiter (subseq args 1 (or e1 (length args))) delim)))
+      (if (null e1)
+          (values pat nil "" delim)
+          (let* ((e2 (find-delimited args (1+ e1) delim))
+                 (rep (subseq args (1+ e1) (or e2 (length args)))))
+            (values pat (unescape-delimiter rep delim)
+                    (if e2 (subseq args (1+ e2)) "")
+                    delim))))))
+
+(defun expand-replacement (rep string start end rs re)
+  "Build the replacement for one match: & \\0-\\9 \\u \\l \\U \\L \\E \\r \\n \\t."
+  (let ((out (make-string-output-stream))
+        (one-shot nil) (range-case nil)
+        (n (length rep)) (i 0))
+    (labels ((put-char (ch)
+               (let ((ch (cond (one-shot (prog1 (if (eq one-shot :up) (char-upcase ch) (char-downcase ch))
+                                           (setf one-shot nil)))
+                               ((eq range-case :up) (char-upcase ch))
+                               ((eq range-case :down) (char-downcase ch))
+                               (t ch))))
+                 (write-char ch out)))
+             (put-string (s) (loop for ch across s do (put-char ch)))
+             (group (k)
+               (if (zerop k)
+                   (put-string (subseq string start end))
+                   (let ((gs (and (< (1- k) (length rs)) (aref rs (1- k)))))
+                     (when gs (put-string (subseq string gs (aref re (1- k)))))))))
+      (loop while (< i n) do
+        (let ((ch (char rep i)))
+          (cond
+            ((and (char= ch #\\) (< (1+ i) n))
+             (let ((c (char rep (1+ i))))
+               (incf i 2)
+               (case c
+                 ((#\0 #\1 #\2 #\3 #\4 #\5 #\6 #\7 #\8 #\9) (group (digit-char-p c)))
+                 ((#\n #\r) (write-char #\Newline out))
+                 (#\t (put-char #\Tab))
+                 (#\u (setf one-shot :up))
+                 (#\l (setf one-shot :down))
+                 (#\U (setf range-case :up))
+                 (#\L (setf range-case :down))
+                 ((#\E #\e) (setf range-case nil))
+                 (t (put-char c)))))
+            ((and (char= ch #\&) (option :magic)) (group 0) (incf i))
+            ((char= ch +cr+) (write-char #\Newline out) (incf i))
+            (t (put-char ch) (incf i))))))
+    (get-output-stream-string out)))
+
+(defun expand-tilde-replacement (ed rep)
+  "Replace ~ (magic) or \\~ (nomagic) in REP with the previous replacement."
+  (let ((prev (or (editor-last-replacement ed) "")))
+    (with-output-to-string (out)
+      (loop with i = 0 while (< i (length rep))
+            do (let ((ch (char rep i)))
+                 (cond ((and (char= ch #\\) (< (1+ i) (length rep)))
+                        (if (and (char= (char rep (1+ i)) #\~) (not (option :magic)))
+                            (write-string prev out)
+                            (progn (write-char ch out) (write-char (char rep (1+ i)) out)))
+                        (incf i 2))
+                       ((and (char= ch #\~) (option :magic)) (write-string prev out) (incf i))
+                       (t (write-char ch out) (incf i))))))))
+
+(defun parse-sub-flags (flags)
+  "Returns (values flag-chars count)."
+  (let* ((i (or (position-if-not (lambda (c) (find c "&cegiInp#l")) flags) (length flags)))
+         (count (parse-integer flags :start i :junk-allowed t)))
+    (values (subseq flags 0 i) count)))
+
+(defun confirm-substitution (ed line start end rep-preview)
+  "Ask y/n/a/q/l for one match. Returns :yes :no :all :quit :last."
+  (setf (editor-confirm-match ed) (list line start end))
+  (set-cursor ed line start)
+  (set-message ed "replace with ~A (y/n/a/q/l)?" rep-preview)
+  (unwind-protect
+       (loop
+         (let ((k (next-key ed)))
+           (case k
+             (#\y (return :yes)) (#\n (return :no)) (#\a (return :all))
+             (#\l (return :last))
+             (t (when (or (eql k #\q) (eql k +esc+)) (return :quit))))))
+    (setf (editor-confirm-match ed) nil
+          (editor-message ed) nil)))
+
+(defun substitute-lines (ed l1 l2 pattern replacement flags count)
+  (let* ((b (editor-buffer ed))
+         (l1 (if count (exinv-clamp ed l2) l1))
+         (l2 (if count (min (last-line b) (+ l2 count -1)) l2))
+         (global (find #\g flags))
+         (confirm (find #\c flags))
+         (report-only (find #\n flags))
+         (quiet-fail (find #\e flags))
+         (*last-replacement* (editor-last-replacement ed))
+         (scanner (let ((*last-replacement* (editor-last-replacement ed)))
+                    (cond ((find #\i flags) (cl-ppcre:create-scanner (vi-regex-to-ppcre pattern) :case-insensitive-mode t))
+                          ((find #\I flags) (cl-ppcre:create-scanner (vi-regex-to-ppcre pattern)))
+                          (t (compile-pattern pattern)))))
+         (subs 0) (lines-changed 0) (last-changed nil) (all nil) (quit nil)
+         (line l1) (end-line l2))
+    (unless confirm
+      (return-from substitute-lines
+        (substitute-lines-bulk ed l1 l2 scanner pattern replacement flags)))
+    (loop while (and (<= line end-line) (not quit)) do
+      (let* ((s (line-text b line))
+             (matches (line-matches scanner s :first-only (not global)))
+             (out (make-string-output-stream))
+             (pos 0) (changed nil))
+        (dolist (m matches)
+          (destructuring-bind (ms me rs re) m
+            (when quit (return))
+            (let ((rep (expand-replacement replacement s ms me rs re))
+                  (do-it t))
+              (when (and confirm (not all))
+                (case (confirm-substitution ed line ms me rep)
+                  (:no (setf do-it nil))
+                  (:all (setf all t))
+                  (:quit (setf quit t do-it nil))
+                  (:last (setf quit t))))
+              (when do-it
+                (incf subs)
+                (write-string s out :start pos :end ms)
+                (write-string rep out)
+                (setf pos me changed t)))))
+        (when (and changed (not report-only))
+          (write-string s out :start pos)
+          (let ((new (get-output-stream-string out)))
+            (buffer-replace b (line-start b line) (line-end b line) new)
+            (let ((added (count #\Newline new)))
+              (incf line added)
+              (incf end-line added))))
+        (when changed (incf lines-changed) (setf last-changed line))
+        (incf line)))
+    (finish-substitute ed pattern subs lines-changed last-changed
+                       :quiet (or quiet-fail confirm) :report-only report-only)))
+
+(defun finish-substitute (ed pattern subs lines-changed last-changed &key quiet report-only)
+  (cond ((zerop subs)
+         (unless quiet (ex-error "Pattern not found: ~A" pattern)))
+        (report-only
+         (set-message ed "~D match~:[es~;~] on ~D line~:P" subs (= subs 1) lines-changed))
+        (t
+         (goto-line-first-nonblank ed last-changed)
+         (when (> subs (option :report))
+           (set-message ed "~D substitution~:P on ~D line~:P" subs lines-changed)))))
+
+(defun substitute-lines-bulk (ed l1 l2 scanner pattern replacement flags)
+  "Non-interactive :s. Builds the new text for L1..L2 in one pass and replaces
+it with a single edit; marks on the range are put back on their lines."
+  (let* ((b (editor-buffer ed))
+         (global (find #\g flags))
+         (out (make-string-output-stream))
+         (line-map (make-array (1+ (- l2 l1)) :initial-element 0))
+         (subs 0) (lines-changed 0) (last-changed nil) (new-line l1))
+    (map-lines b
+               (lambda (line s)
+                 (setf (aref line-map (- line l1)) new-line)
+                 (unless (= line l1) (write-char #\Newline out))
+                 (let ((matches (line-matches scanner s :first-only (not global)))
+                       (pos 0) (added 0))
+                   (if (null matches)
+                       (write-string s out)
+                       (progn
+                         (dolist (m matches)
+                           (destructuring-bind (ms me rs re) m
+                             (let ((rep (expand-replacement replacement s ms me rs re)))
+                               (incf subs)
+                               (incf added (count #\Newline rep))
+                               (write-string s out :start pos :end ms)
+                               (write-string rep out)
+                               (setf pos me))))
+                         (write-string s out :start pos)
+                         (incf lines-changed)
+                         (setf last-changed (+ new-line added))))
+                   (incf new-line (1+ added)))
+                 nil)
+               l1 l2)
+    (when (and (plusp subs) (not (find #\n flags)))
+      (let* ((start (line-start b l1))
+             (end (line-end b l2))
+             (saved (loop for tr in (buffer-trackers b)
+                          when (and (tracker-valid tr) (<= start (tracker-offset tr) end))
+                            collect (multiple-value-bind (l c) (offset-pos b (tracker-offset tr))
+                                      (list tr l c)))))
+        (buffer-replace b start end (get-output-stream-string out))
+        (loop for (tr l c) in saved
+              for nl = (aref line-map (- l l1))
+              do (setf (tracker-valid tr) t
+                       (tracker-offset tr) (+ (line-start b nl) (min c (line-length b nl)))))))
+    (finish-substitute ed pattern subs lines-changed last-changed
+                       :quiet (find #\e flags) :report-only (find #\n flags))))
+
+(defun exinv-clamp (ed line)
+  (max 0 (min line (last-line (editor-buffer ed)))))
+
+(defun run-substitute (ed inv &key use-search keep-flags)
+  (let* ((args (exinv-args inv))
+         (last (editor-last-substitute ed)))
+    (multiple-value-bind (pattern replacement flags)
+        (if (and (plusp (length args))
+                 (not (alphanumericp (char args 0)))
+                 (not (find (char args 0) "&\"| ")))
+            (parse-delimited-args args)
+            (progn
+              (unless last (ex-error "No previous substitute regular expression"))
+              (values (first last) (second last)
+                      (concatenate 'string (if (or keep-flags (string-prefix-p "&" args)) (third last) "")
+                                   (string-left-trim "&" args)))))
+      (when (and (plusp (length args)) (not replacement) (not (alphanumericp (char args 0))))
+        (setf replacement ""))
+      (when (string= pattern "")
+        (setf pattern (or (editor-last-search ed) (ex-error "No previous regular expression"))))
+      (when use-search
+        (setf pattern (or (editor-last-search ed) (ex-error "No previous regular expression"))))
+      (let ((replacement (if (string= replacement "%")
+                             (or (editor-last-replacement ed) "")
+                             (expand-tilde-replacement ed (or replacement "")))))
+        (multiple-value-bind (fl count) (parse-sub-flags flags)
+          (let ((fl (if (find #\& fl) (concatenate 'string (remove #\& fl) (if last (third last) "")) fl)))
+            (setf (editor-last-substitute ed) (list pattern replacement (remove #\c fl))
+                  (editor-last-replacement ed) replacement)
+            (set-last-search ed pattern (editor-last-search-dir ed))
+            (substitute-lines ed (exinv-line1 inv) (exinv-line2 inv) pattern replacement fl count)))))))
+
+(defex "substitute" (:abbrev "s") (ed inv) (run-substitute ed inv))
+(defex "&" () (ed inv) (run-substitute ed (progn (setf (exinv-args inv) (concatenate 'string "&" (exinv-args inv))) inv)))
+(defex "~" () (ed inv) (run-substitute ed inv :use-search t :keep-flags t))
+
+;;; Global
+
+(defun run-global (ed l1 l2 pattern command invert)
+  (let* ((b (editor-buffer ed))
+         (scanner (editor-scanner ed pattern))
+         (lines '())
+         (command (if (string= (trim-blanks command) "") "p" command)))
+    (map-lines b (lambda (l text)
+                   (when (if (first-match-after scanner text -1) (not invert) invert)
+                     (push l lines))
+                   nil)
+               l1 l2)
+    (when (null lines)
+      (if invert
+          (progn (set-message ed "Pattern found in every line: ~A" pattern)
+                 (return-from run-global))
+          (ex-error "Pattern not found: ~A" pattern)))
+    (let ((ts (add-tracker-set b (mapcar (lambda (l) (line-start b l)) (nreverse lines))))
+          (commands (split-global-commands command)))
+      (unwind-protect
+           (dotimes (k (ts-size ts))
+             (when (and (ts-valid-p ts k) (eq b (editor-buffer ed)))
+               (setf (cursor-line ed) (offset-line b (min (ts-offset ts k) (buffer-length b)))
+                     (cursor-col ed) 0)
+               (dolist (cmd commands)
+                 (execute-ex-line ed cmd :record nil))))
+        (remove-tracker-set b ts)))))
+
+(defun split-global-commands (command)
+  "Commands of :g are separated by | (a normal command takes the rest)."
+  (let ((s (string-left-trim " 	:" command)))
+    (if (or (string-prefix-p "norm" s) (string-prefix-p "g" s) (string-prefix-p "v" s))
+        (list s)
+        (loop with rest = s
+              while rest
+              collect (multiple-value-bind (a r) (split-bar rest) (setf rest r) a)))))
+
+(defun global-command (ed inv invert)
+  (let ((args (exinv-args inv)))
+    (when (zerop (length args)) (ex-error "Regular expression missing from :g"))
+    (let* ((delim (char args 0))
+           (e (find-delimited args 1 delim))
+           (pat (unescape-delimiter (subseq args 1 (or e (length args))) delim))
+           (pat (if (string= pat "") (or (editor-last-search ed) (ex-error "No previous regular expression")) pat))
+           (cmd (if e (subseq args (1+ e)) "")))
+      (set-last-search ed pat :forward)
+      (run-global ed (exinv-line1 inv) (exinv-line2 inv) pat cmd
+                  (if (exinv-bang inv) (not invert) invert)))))
+
+(defex "global" (:abbrev "g" :bang t :bar nil :default :all) (ed inv)
+  (global-command ed inv nil))
+
+(defex "vglobal" (:abbrev "v" :bar nil :default :all) (ed inv)
+  (global-command ed inv t))
+
+;;; :normal
+
+(defun run-keys-to-completion (ed keys &key noremap)
+  (let ((src (push-keys ed keys :noremap noremap :barrier t)))
+    (unwind-protect
+         (loop while (and (member src (editor-sources ed)) (source-has-keys src))
+               do (execute-next-command ed))
+      (pop-source ed src))))
+
+(defex "normal" (:abbrev "norm" :bang t :bar nil) (ed inv)
+  (let ((keys (parse-key-notation (exinv-args inv))))
+    (when keys
+      (if (zerop (exinv-naddr inv))
+          (run-keys-to-completion ed keys :noremap (exinv-bang inv))
+          (let* ((b (editor-buffer ed))
+                 (ts (add-tracker-set b (loop for l from (exinv-line1 inv) to (exinv-line2 inv)
+                                              collect (line-start b l)))))
+            (unwind-protect
+                 (dotimes (k (ts-size ts))
+                   (when (ts-valid-p ts k)
+                     (set-cursor ed (offset-line b (min (ts-offset ts k) (buffer-length b))) 0)
+                     (run-keys-to-completion ed keys :noremap (exinv-bang inv))))
+              (remove-tracker-set b ts)))))))
+
+;;; Options
+
+(defun format-option (o)
+  (let ((v (opt-value o)))
+    (cond ((boolean-option-p o) (format nil "~:[no~;  ~]~A" v (opt-name o)))
+          (t (format nil "  ~A=~A" (opt-name o) v)))))
+
+(defun set-one-option (ed arg)
+  (let* ((eq-pos (position-if (lambda (c) (find c "=:")) arg))
+         (op (and eq-pos (> eq-pos 0) (find (char arg (1- eq-pos)) "+-^") (char arg (1- eq-pos))))
+         (name (subseq arg 0 (if eq-pos (if op (1- eq-pos) eq-pos) (length arg))))
+         (value (and eq-pos (subseq arg (1+ eq-pos))))
+         (suffix (and (null eq-pos) (plusp (length name)) (find (char name (1- (length name))) "!?&")
+                      (char name (1- (length name)))))
+         (name (if suffix (subseq name 0 (1- (length name))) name))
+         (no (and (string-prefix-p "no" name) (not (find-option name)) (find-option (subseq name 2))))
+         (inv (and (string-prefix-p "inv" name) (not (find-option name)) (find-option (subseq name 3))))
+         (o (or (find-option name) no inv (ex-error "Unknown option: ~A" name))))
+    (cond (value
+           (when (boolean-option-p o) (ex-error "Invalid argument: ~A" arg))
+           (let ((v (if (subtypep (opt-type o) 'integer)
+                        (or (parse-integer value :junk-allowed t) (ex-error "Number required after =: ~A" arg))
+                        value)))
+             (setf (option (opt-name o))
+                   (case op
+                     (#\+ (if (integerp v) (+ (opt-value o) v) (concatenate 'string (opt-value o) v)))
+                     (#\- (if (integerp v) (- (opt-value o) v) (opt-value o)))
+                     (#\^ (if (integerp v) (* (opt-value o) v) (concatenate 'string v (opt-value o))))
+                     (t v)))))
+          ((eql suffix #\?) (show-lines ed (list (format-option o))))
+          ((eql suffix #\&) (setf (opt-value o) (opt-default o)))
+          ((or (eql suffix #\!) inv)
+           (unless (boolean-option-p o) (ex-error "Invalid argument: ~A" arg))
+           (setf (opt-value o) (not (opt-value o))))
+          (no
+           (unless (boolean-option-p o) (ex-error "Invalid argument: ~A" arg))
+           (setf (opt-value o) nil))
+          ((boolean-option-p o) (setf (opt-value o) t))
+          (t (show-lines ed (list (format-option o)))))
+    (when (member (opt-name o) '("number" "list" "wrap" "tabstop" "hlsearch") :test #'string=)
+      (setf (editor-redraw-full ed) t))))
+
+(defex "set" (:abbrev "se" :range :none) (ed inv)
+  (let ((args (split-sequence-blanks (exinv-args inv))))
+    (cond ((null args)
+           (show-lines ed (loop for o in *option-list*
+                                unless (equal (opt-value o) (opt-default o))
+                                  collect (format-option o))))
+          ((equal args '("all"))
+           (show-lines ed (mapcar #'format-option *option-list*)))
+          (t (dolist (a args) (set-one-option ed a))))))
+
+;;; Mappings
+
+(defun map-command (ed inv table noremap)
+  (let* ((args (exinv-args inv))
+         (split (position-if #'blankp args))
+         (lhs (and (plusp (length args)) (subseq args 0 (or split (length args)))))
+         (rhs (and split (string-left-trim " 	" (subseq args split)))))
+    (cond ((null lhs)
+           (show-lines ed (or (loop for m being the hash-values of table
+                                    collect (format nil "~A~20T~:[~;* ~]~A"
+                                                    (keys-string (mapping-lhs m))
+                                                    (mapping-noremap m)
+                                                    (keys-string (mapping-rhs m))))
+                              (list "No mapping found"))))
+          ((null rhs)
+           (let ((m (gethash (parse-key-notation lhs) table)))
+             (show-lines ed (list (if m (format nil "~A~20T~A" lhs (keys-string (mapping-rhs m)))
+                                      "No mapping found")))))
+          (t (let ((keys (parse-key-notation lhs)))
+               (setf (gethash keys table)
+                     (make-mapping :lhs keys :rhs (parse-key-notation rhs) :noremap noremap)))))))
+
+(defun mapping-table (ed inv)
+  (if (exinv-bang inv) (editor-insert-maps ed) (editor-normal-maps ed)))
+
+(defex "map" (:range :none :bang t :bar nil) (ed inv)
+  (map-command ed inv (mapping-table ed inv) nil))
+
+(defex "noremap" (:abbrev "no" :range :none :bang t :bar nil) (ed inv)
+  (map-command ed inv (mapping-table ed inv) t))
+
+(defex "nnoremap" (:abbrev "nn" :range :none :bar nil) (ed inv)
+  (map-command ed inv (editor-normal-maps ed) t))
+
+(defex "inoremap" (:abbrev "ino" :range :none :bar nil) (ed inv)
+  (map-command ed inv (editor-insert-maps ed) t))
+
+(defex "imap" (:abbrev "im" :range :none :bar nil) (ed inv)
+  (map-command ed inv (editor-insert-maps ed) nil))
+
+(defex "unmap" (:abbrev "unm" :range :none :bang t :bar nil) (ed inv)
+  (let ((keys (parse-key-notation (trim-blanks (exinv-args inv))))
+        (table (mapping-table ed inv)))
+    (unless (remhash keys table) (ex-error "No such mapping"))))
+
+;;; Shell, sourcing, misc
+
+(defex "!" (:bar nil :zero nil) (ed inv)
+  (let ((command (expand-shell-command ed (exinv-args inv))))
+    (if (zerop (exinv-naddr inv))
+        (run-shell-command ed command)
+        (filter-lines ed (exinv-line1 inv) (exinv-line2 inv) command))))
+
+(defex "shell" (:abbrev "sh" :range :none) (ed inv)
+  (run-shell-command ed (or (uiop:getenv "SHELL") (option :shell))))
+
+(defex "suspend" (:abbrev "sus" :range :none :bang t) (ed inv)
+  (if (editor-suspend-fn ed) (funcall (editor-suspend-fn ed)) (ex-error "Cannot suspend")))
+
+(defex "stop" (:abbrev "st" :range :none :bang t) (ed inv)
+  (if (editor-suspend-fn ed) (funcall (editor-suspend-fn ed)) (ex-error "Cannot suspend")))
+
+(defun source-file (ed path)
+  (with-open-file (in path :external-format '(:utf-8 :replacement #\?))
+    (loop for line = (read-line in nil)
+          while line
+          do (let ((s (string-left-trim " 	:" line)))
+               (unless (or (string= s "") (char= (char s 0) #\"))
+                 (execute-ex-line ed s :record nil))))))
+
+(defex "source" (:abbrev "so" :range :none) (ed inv)
+  (let ((path (file-arg ed (exinv-args inv))))
+    (unless (and path (probe-file path)) (ex-error "Can't open file ~A" path))
+    (source-file ed path)))
+
+(defex "nohlsearch" (:abbrev "noh" :range :none) (ed inv)
+  (setf (editor-hl-suppressed ed) t))
+
+(defex "version" (:abbrev "ve" :range :none) (ed inv)
+  (set-message ed "lvi ~A — a vi clone in Common Lisp (~A ~A)"
+               (asdf:component-version (asdf:find-system "lvi" nil))
+               (lisp-implementation-type) (lisp-implementation-version)))
+
+(defex "help" (:abbrev "h" :range :none) (ed inv)
+  (set-message ed "lvi: vi commands plus :s :g :normal :set :map; see README.md"))
+
+(defex "lisp" (:range :none :bar nil) (ed inv)
+  (let ((*package* (find-package '#:lvi-user))
+        (*editor* ed))
+    (handler-case
+        (let ((values (multiple-value-list (eval (read-from-string (exinv-args inv))))))
+          (show-lines ed (split-lines (format nil "~{~S~^ ; ~}" values))))
+      (error (e) (ex-error "~A" e)))))
+
+(defex "registers" (:abbrev "reg" :range :none) (ed inv)
+  (show-lines ed (loop for ch across "\"0123456789abcdefghijklmnopqrstuvwxyz-.:/%+"
+                       for r = (register-get ed ch)
+                       when (and r (plusp (length (reg-text r))))
+                         collect (format nil "\"~C   ~A" ch
+                                         (let ((t1 (substitute #\| #\Newline (reg-text r))))
+                                           (subseq t1 0 (min 70 (length t1))))))))
+
+(defex "marks" (:range :none) (ed inv)
+  (let ((b (editor-buffer ed)))
+    (show-lines ed (cons "mark line  col text"
+                         (loop for ch across "'abcdefghijklmnopqrstuvwxyz.^[]<>"
+                               for off = (get-mark b ch)
+                               when off collect
+                                 (multiple-value-bind (l c) (offset-pos b off)
+                                   (format nil " ~C ~6D ~4D ~A" ch (1+ l) c (line-text b l))))))))

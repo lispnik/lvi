@@ -1,0 +1,65 @@
+;;;; lvi.asd
+;;;;
+;;;; SPDX-License-Identifier: MIT
+;;;; Copyright (C) 2026 Matthew Kennedy <burnsidemk@gmail.com>
+
+(asdf:defsystem "lvi"
+  :description "A vi clone written in Common Lisp."
+  :author "Matthew Kennedy <burnsidemk@gmail.com>"
+  :license "MIT"
+  :version "0.1.0"
+  :depends-on ("cl-ppcre"
+               (:require "sb-posix"))
+  :pathname "src/"
+  :serial t
+  :components ((:file "package")
+               (:file "conditions")
+               (:file "util")
+               (:file "rope")
+               (:file "options")
+               (:file "keys")
+               (:file "buffer")
+               (:file "files")
+               (:file "editor")
+               (:file "registers")
+               (:file "regex")
+               (:file "bindings")
+               (:file "search")
+               (:file "motions")
+               (:file "textobjects")
+               (:file "insert")
+               (:file "operators")
+               (:file "cmdline")
+               (:file "visual")
+               (:file "commands")
+               (:file "ex-parse")
+               (:file "ex-commands")
+               (:file "terminal")
+               (:file "display")
+               (:file "main"))
+  :build-operation "program-op"
+  :build-pathname "lvi"
+  :entry-point "lvi:toplevel"
+  :in-order-to ((test-op (test-op "lvi/tests"))))
+
+(asdf:defsystem "lvi/tests"
+  :description "fiveam test suite for lvi."
+  :author "Matthew Kennedy <burnsidemk@gmail.com>"
+  :license "MIT"
+  :depends-on ("lvi" "fiveam")
+  :pathname "t/"
+  :serial t
+  :components ((:file "package")
+               (:file "harness")
+               (:file "rope-tests")
+               (:file "buffer-tests")
+               (:file "regex-tests")
+               (:file "normal-tests")
+               (:file "insert-tests")
+               (:file "visual-tests")
+               (:file "ex-tests")
+               (:file "file-tests")
+               (:file "display-tests"))
+  :perform (test-op (o c)
+             (unless (uiop:symbol-call :lvi-tests :run-all)
+               (error "lvi tests failed"))))

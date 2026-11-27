@@ -1,0 +1,148 @@
+;;;; main.lisp — startup, the main loop, the executable entry point
+;;;;
+;;;; SPDX-License-Identifier: MIT
+;;;; Copyright (C) 2026 Matthew Kennedy <burnsidemk@gmail.com>
+
+(in-package #:lvi)
+
+(defun usage ()
+  (format t "usage: lvi [options] [file ...]
+  +N         start at line N
+  +          start at the last line
+  +/pattern  start at the first match of pattern
+  -c cmd     run ex command cmd after loading the first file
+  -R         readonly
+  -u file    use file instead of ~~/.exrc (NONE for none)
+  --version  print version and exit
+"))
+
+(defun lvi-version ()
+  (or (ignore-errors (asdf:component-version (asdf:find-system "lvi" nil))) "0.1.0"))
+
+(defun parse-arguments (args)
+  "Returns a plist (:files :commands :readonly :init)."
+  (let ((files '()) (commands '()) (readonly nil) (init :default))
+    (loop while args do
+      (let ((a (pop args)))
+        (cond ((string= a "--version") (format t "lvi ~A~%" (lvi-version)) (uiop:quit 0))
+              ((or (string= a "-h") (string= a "--help")) (usage) (uiop:quit 0))
+              ((string= a "-R") (setf readonly t))
+              ((string= a "-c") (push (or (pop args) "") commands))
+              ((string= a "-u") (setf init (or (pop args) "NONE")))
+              ((string= a "--") (setf files (append (reverse args) files) args nil))
+              ((string= a "+") (push "$" commands))
+              ((and (plusp (length a)) (char= (char a 0) #\+)) (push (subseq a 1) commands))
+              (t (push a files)))))
+    (list :files (nreverse files) :commands (nreverse commands) :readonly readonly :init init)))
+
+(defun load-init-files (ed init)
+  (handler-case
+      (progn
+        (cond ((equal init "NONE"))
+              ((stringp init) (source-file ed init))
+              ((uiop:getenvp "EXINIT")
+               (dolist (line (split-bar-all (uiop:getenv "EXINIT")))
+                 (execute-ex-line ed line :record nil)))
+              (t (let ((exrc (merge-pathnames ".exrc" (user-homedir-pathname))))
+                   (when (probe-file exrc) (source-file ed exrc)))))
+        (unless (equal init "NONE")
+          (let ((lisp-init (merge-pathnames ".config/lvi/init.lisp" (user-homedir-pathname))))
+            (when (probe-file lisp-init)
+              (let ((*package* (find-package '#:lvi-user))
+                    (*editor* ed))
+                (load lisp-init))))))
+    (error (e) (set-error-message ed (format nil "Error in startup files: ~A" e)))))
+
+(defun split-bar-all (s)
+  (loop with rest = s while rest
+        collect (multiple-value-bind (a r) (split-bar rest) (setf rest r) a)))
+
+(defun make-terminal-editor (term)
+  (let ((ed (make-instance 'editor)))
+    (setf (editor-read-key-fn ed)
+          (lambda (ed)
+            (loop
+              (let ((k (terminal-read-key term)))
+                (if (eq k :resize)
+                    (progn (refresh-terminal-size term) (redisplay ed))
+                    (return k)))))
+          (editor-key-pending-fn ed)
+          (lambda (ed &key (timeout 0))
+            (declare (ignore ed))
+            (terminal-input-pending-p term timeout))
+          (editor-before-block-fn ed) #'redisplay
+          (editor-bell-fn ed) (lambda () (terminal-bell term))
+          (editor-clipboard-fn ed)
+          (lambda (text)
+            (term-write term (format nil "~C]52;c;~A~C" #\Esc
+                                     (base64-encode (sb-ext:string-to-octets text :external-format :utf-8))
+                                     (code-char 7)))
+            (term-flush term))
+          (editor-shell-fn ed)
+          (lambda (command &optional input)
+            (terminal-stop term)
+            (unwind-protect
+                 (progn
+                   (terpri)
+                   (finish-output)
+                   (handler-case
+                       (uiop:run-program (list (option :shell) "-c" command)
+                                         :input (if input (make-string-input-stream input) :interactive)
+                                         :output :interactive :error-output :interactive
+                                         :ignore-error-status t)
+                     (error (e) (format t "~A~%" e)))
+                   (format t "~%Press ENTER to continue")
+                   (finish-output)
+                   (terminal-raw term)
+                   (terminal-read-key term))
+              (terminal-start term)
+              (setf (editor-redraw-full ed) t)))
+          (editor-suspend-fn ed)
+          (lambda ()
+            (terminal-stop term)
+            (sb-posix:kill (sb-posix:getpid) sb-posix:sigstop)
+            (terminal-start term)
+            (setf (editor-redraw-full ed) t)))
+    ed))
+
+(defun main-loop (ed)
+  (catch 'quit-editor
+    (loop (editor-step ed))))
+
+(defun main (&optional (args (uiop:command-line-arguments)))
+  (let ((options (parse-arguments args)))
+    (unless (= 1 (sb-unix:unix-isatty 0))
+      (format *error-output* "lvi: standard input is not a terminal~%")
+      (uiop:quit 1))
+    (setf (option :shell) (or (uiop:getenv "SHELL") "/bin/sh"))
+    (let* ((out (sb-sys:make-fd-stream 1 :output t :buffering :full :external-format :utf-8))
+           (term (make-instance 'terminal :out out))
+           (*terminal* term)
+           (ed (make-terminal-editor term))
+           (*editor* ed))
+      (install-signal-handlers)
+      (terminal-start term)
+      (unwind-protect
+           (progn
+             (setf (editor-rows ed) (terminal-rows term)
+                   (editor-cols ed) (terminal-cols term))
+             (load-init-files ed (getf options :init))
+             (when (getf options :readonly) (setf (option :readonly) t))
+             (let ((files (getf options :files)))
+               (setf (editor-files ed) files)
+               (when files
+                 (handler-case (edit-file ed (first files))
+                   (vi-error (e) (set-error-message ed (vi-error-message e))))))
+             (dolist (c (getf options :commands))
+               (handler-case (execute-ex-line ed (if (and (plusp (length c)) (char= (char c 0) #\/))
+                                                      c c)
+                                              :record nil)
+                 (vi-error (e) (set-error-message ed (or (vi-error-message e) "")))))
+             (main-loop ed))
+        (terminal-stop term)))))
+
+(defun toplevel ()
+  "Entry point of the executable."
+  (handler-case (main)
+    (sb-sys:interactive-interrupt () (uiop:quit 130)))
+  (uiop:quit 0))
