@@ -71,12 +71,18 @@ and undoes in one step.
 
 Options: `tabstop shiftwidth autoindent expandtab ignorecase smartcase wrapscan magic
 number list wrap showmode ruler scrolloff hlsearch fixeol report undolevels timeoutlen
-shell readonly textwidth lisp lispwords equalprg swapfile` (with vi abbreviations, `no`, `inv`, `!`, `?`, `&`, `+=`, `-=`).
+shell readonly textwidth lisp lispwords equalprg swapfile laststatus statusline` (with vi abbreviations, `no`, `inv`, `!`, `?`, `&`, `+=`, `-=`).
 
 Files: UTF-8 with invalid bytes reported as `[converted]`, CRLF files kept CRLF, missing
 final newline reported as `[noeol]` (restored on write unless `nofixeol`), atomic writes
 that keep file modes and write through symlinks and hard links in place, mtime check before
 overwriting.
+
+Status line: `laststatus` 0 never, 1 when a REPL buffer exists as well (default), 2 always.
+`statusline` is a vim-style format: `%f %F %t %m %r %y %l %L %c %v %V %p %P %=`, `%%`, a width
+(`%5l`, `%-5l`), lvi's `%S` (mode) and `%R` (REPL state), and `%{form}` for any Lisp form. The
+default is `" %f %m%r%=%y %R  %l,%c%V  %P "`. Setting `lvi:*statusline-function*` to a
+function of the editor replaces the format entirely. In `:set`, `\ ` is a literal space.
 
 Swap files: a modified buffer is saved to `$XDG_STATE_HOME/lvi/swap/` (default
 `~/.local/state/lvi/swap/`) after 200 changes or 4 idle seconds, and on SIGHUP or SIGTERM.
