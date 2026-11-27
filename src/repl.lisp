@@ -23,6 +23,8 @@
     (unless create (vi-error "Swank is not available in this build"))
     (let ((actual (let ((*standard-output* (make-broadcast-stream))
                         (*error-output* (make-broadcast-stream)))
+                    (let ((req (find-symbol "SWANK-REQUIRE" "SWANK")))
+                      (when req (ignore-errors (funcall req '(:swank-repl)))))
                     (funcall create :port port :dont-close t :style :spawn))))
       (setf *swank-port* actual))))
 
@@ -104,6 +106,9 @@ Returns (values object next-index)."
    (prompt :initform "CL-USER" :accessor conn-prompt)
    (lisp :initform "Lisp" :accessor conn-lisp)
    (pid :initform nil :accessor conn-pid)
+   (mode :initform :simple :accessor conn-mode
+         :documentation ":listener when the server has swank-repl (streamed output,
+stdin through :read-string), else :simple (eval-and-grab-output).")
    (closed :initform nil :accessor conn-closed)))
 
 (defun resolve-host (host)
@@ -261,7 +266,18 @@ Returns (values object next-index)."
            (remhash id (conn-pending conn))
            (when cb (funcall cb result)))))
       (:write-string
-       (when mine (repl-output ed repl (second msg))))
+       ;; swank-repl waits for this acknowledgment (flow control).
+       (when (fourth msg)
+         (send-packet conn (format nil "(:write-done ~S)" (fourth msg))))
+       (when mine
+         (if (eq (third msg) :repl-result)
+             (let* ((b (repl-buffer repl))
+                    (n (buffer-length b))
+                    (fresh (and (plusp n) (char/= (buffer-char b (1- n)) #\Newline))))
+               (repl-append ed repl (if fresh
+                                        (concatenate 'string (string #\Newline) (second msg))
+                                        (second msg))))
+             (repl-output ed repl (second msg)))))
       (:debug
        (destructuring-bind (thread level condition restarts frames &rest ignore) (rest msg)
          (declare (ignore ignore))
@@ -281,7 +297,10 @@ Returns (values object next-index)."
       (:debug-return
        (when mine
          (let ((level (third msg)))
-           (setf (repl-debug repl) (remove-if (lambda (d) (>= (second d) level)) (repl-debug repl))))))
+           (setf (repl-debug repl) (remove-if (lambda (d) (>= (second d) level)) (repl-debug repl)))
+           (when (and (null (repl-debug repl)) (editor-message ed)
+                      (search "Debugger level" (editor-message ed)))
+             (setf (editor-message ed) nil)))))
       (:ping
        (send-packet conn (format nil "(:emacs-pong ~S ~S)" (second msg) (third msg))))
       (:new-package
@@ -321,6 +340,10 @@ Returns (values object next-index)."
   (multiple-value-bind (match regs)
       (cl-ppcre:scan-to-strings "(?i)^\\s*\\(\\s*(?:cl:|common-lisp:)?in-package\\s+[#:']*\\\"?([^\\s)\\\"]+)\\\"?\\s*\\)\\s*$" text)
     (and match (aref regs 0))))
+
+(defun wrap-error-output (text)
+  "Wrap the form in TEXT so warnings written to *ERROR-OUTPUT* come back with the output."
+  (format nil "(let ((*error-output* *standard-output*))~%~A~%)" text))
 
 (defun repl-finish (ed repl text)
   (repl-append ed repl text)
@@ -363,6 +386,14 @@ Returns (values object next-index)."
                     :thread (first debug)))
         ((string= text "")
          (repl-new-prompt ed repl))
+        ((eq (conn-mode conn) :listener)
+         (setf (repl-busy repl) t)
+         (swank-rex conn (format nil "(swank-repl:listener-eval ~A)" (lisp-string (format nil "~A~%" text)))
+                    (lambda (result)
+                      (if (eq (first result) :ok)
+                          (repl-finish ed repl "")
+                          (repl-finish ed repl (format nil "; Evaluation aborted on ~A~%" (second result)))))
+                    :thread ":repl-thread"))
         ((in-package-form text)
          (setf (repl-busy repl) t)
          (swank-rex conn (format nil "(swank:set-package ~A)" (lisp-string (in-package-form text)))
@@ -374,7 +405,7 @@ Returns (values object next-index)."
                           (repl-finish ed repl (format nil "; Evaluation aborted on ~A~%" (second result)))))))
         (t
          (setf (repl-busy repl) t)
-         (swank-rex conn (format nil "(swank:eval-and-grab-output ~A)" (lisp-string text))
+         (swank-rex conn (format nil "(swank:eval-and-grab-output ~A)" (lisp-string (wrap-error-output text)))
                     (lambda (result)
                       (if (eq (first result) :ok)
                           (destructuring-bind (output values) (second result)
@@ -454,9 +485,28 @@ Returns (values object next-index)."
                          (when pkg
                            (setf (conn-package conn) (getf pkg :name)
                                  (conn-prompt conn) (getf pkg :prompt))))
-                       (repl-finish ed repl (format nil "; ~A, pid ~A~%" (conn-lisp conn) (conn-pid conn))))
+                       (enable-listener ed repl conn))
                      (repl-finish ed repl (format nil "; connection-info failed: ~A~%" (second result))))))
     repl))
+
+(defun enable-listener (ed repl conn)
+  "Ask the server for the swank-repl contrib; fall back to simple evaluation."
+  (flet ((done (mode)
+           (setf (conn-mode conn) mode)
+           (repl-finish ed repl (format nil "; ~A, pid ~A~:[~;, simple evaluation (no swank-repl)~]~%"
+                                        (conn-lisp conn) (conn-pid conn) (eq mode :simple)))))
+    (swank-rex conn "(swank:swank-require '(:swank-repl))"
+               (lambda (result)
+                 (if (eq (first result) :ok)
+                     (swank-rex conn "(swank-repl:create-repl nil)"
+                                (lambda (result)
+                                  (if (eq (first result) :ok)
+                                      (destructuring-bind (name prompt &rest ignore) (second result)
+                                        (declare (ignore ignore))
+                                        (setf (conn-package conn) name (conn-prompt conn) prompt)
+                                        (done :listener))
+                                      (done :simple))))
+                     (done :simple))))))
 
 ;;; Evaluating from source buffers
 
@@ -479,7 +529,7 @@ Returns (values object next-index)."
 
 (defun eval-string-remote (ed text &key (label "=>"))
   (let ((conn (require-connection ed)))
-    (swank-rex conn (format nil "(swank:eval-and-grab-output ~A)" (lisp-string text))
+    (swank-rex conn (format nil "(swank:eval-and-grab-output ~A)" (lisp-string (wrap-error-output text)))
                (lambda (result)
                  (if (eq (first result) :ok)
                      (destructuring-bind (output values) (second result)
@@ -561,7 +611,10 @@ Returns (values object next-index)."
                      (set-error-message ed (format nil "Describe aborted: ~A" (second result))))))))
 
 (defex "interrupt" (:range :none) (ed inv)
-  (send-packet (require-connection ed) "(:emacs-interrupt t)"))
+  (let ((conn (require-connection ed)))
+    (send-packet conn (if (eq (conn-mode conn) :listener)
+                          "(:emacs-interrupt :repl-thread)"
+                          "(:emacs-interrupt t)"))))
 
 (defun symbol-under-cursor (ed)
   (let* ((s (current-line-text ed))

@@ -8,6 +8,8 @@
 
 (require :asdf)
 (asdf:load-system :lvi)
+;; Compile the swank-repl contrib into the image so clients get a full REPL.
+(uiop:symbol-call :swank :swank-require '(:swank-repl))
 (sb-ext:save-lisp-and-die "lvi"
                           :executable t
                           :toplevel #'lvi:toplevel

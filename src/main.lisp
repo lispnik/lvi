@@ -99,16 +99,16 @@
             (terminal-stop term)
             (unwind-protect
                  (progn
-                   (terpri)
-                   (finish-output)
+                   (term-write term (string #\Newline))
+                   (term-flush term)
                    (handler-case
                        (uiop:run-program (list (option :shell) "-c" command)
                                          :input (if input (make-string-input-stream input) :interactive)
                                          :output :interactive :error-output :interactive
                                          :ignore-error-status t)
-                     (error (e) (format t "~A~%" e)))
-                   (format t "~%Press ENTER to continue")
-                   (finish-output)
+                     (error (e) (term-write term (format nil "~A~%" e))))
+                   (term-write term (format nil "~%Press ENTER to continue"))
+                   (term-flush term)
                    (terminal-raw term)
                    (terminal-read-key term))
               (terminal-start term)
@@ -135,6 +135,20 @@
                                (ignore-errors (when *terminal* (terminal-stop *terminal*)))
                                (sb-ext:exit :code 1 :abort t)))))
 
+(defun redirect-lisp-output ()
+  "Send the global Lisp output streams to a log file so that output from other
+threads (Swank workers, compiler notes) never lands on the terminal."
+  (let* ((dir (ensure-swap-directory))
+         (path (concatenate 'string (string-right-trim "/" (namestring (merge-pathnames "../" (uiop:parse-native-namestring dir))))
+                            "/lvi.log"))
+         (log (ignore-errors (open (uiop:parse-native-namestring path) :direction :output :if-exists :append
+                                   :if-does-not-exist :create :external-format :utf-8)))
+         (sink (or log (make-broadcast-stream))))
+    (setf (symbol-value '*standard-output*) sink
+          (symbol-value '*error-output*) sink
+          (symbol-value '*trace-output*) sink)
+    (setf *standard-output* sink *error-output* sink *trace-output* sink)))
+
 (defun main (&optional (args (uiop:command-line-arguments)))
   (let ((options (parse-arguments args)))
     (when (and (getf options :recover) (null (getf options :files)))
@@ -153,6 +167,7 @@
             *editor-thread* sb-thread:*current-thread*)
       (install-signal-handlers)
       (install-fatal-signal-handlers)
+      (redirect-lisp-output)
       (terminal-start term)
       (unwind-protect
            (progn

@@ -229,3 +229,23 @@
     (is (eq :debug (first obj)))
     (is (equal "boom" (first (fourth obj)))))
   (is (equal "a\"b" (lvi::parse-sexp "\"a\\\"b\""))))
+
+(test repl-read-line-goes-through-the-editor
+  (let* ((port (ensure-test-swank))
+         (ed (make-test-editor "|"))
+         (lvi:*editor* ed))
+    (setf (symbol-value 'lvi:*editor*) ed lvi::*editor-thread* sb-thread:*current-thread*)
+    (unwind-protect
+         (let ((repl nil))
+           (lvi::repl-connect ed "127.0.0.1" port)
+           (setf repl (lvi::current-repl ed))
+           (pump ed (lambda () (not (lvi::repl-busy repl))))
+           (is (eq :listener (lvi::conn-mode (lvi::repl-connection repl))))
+           (let ((b (lvi::repl-buffer repl)))
+             (lvi:buffer-replace b (lvi:buffer-length b) (lvi:buffer-length b) "(string-upcase (read-line))"))
+           (lvi::repl-submit ed)
+           (is-true (pump ed (lambda () (lvi::repl-reply repl))))
+           (repl-type ed "hello there")
+           (is (search "\"HELLO THERE\"" (repl-text ed))))
+      (setf lvi::*editor-thread* nil)
+      (lvi::swank-close (lvi::repl-connection (lvi::current-repl ed))))))
