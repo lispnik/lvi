@@ -1,3 +1,4 @@
 /lvi
 *.fasl
 /ocicl/
+.DS_Store
