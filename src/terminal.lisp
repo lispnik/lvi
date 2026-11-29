@@ -64,9 +64,13 @@
 (defun query-terminal-size (fd)
   "Returns (values rows cols), or NIL if the size can't be read."
   (sb-alien:with-alien ((ws (sb-alien:struct winsize)))
+    ;; ioctl is variadic; &OPTIONAL marks where the variadic arguments start.
+    ;; Without it, arm64 macOS passes the pointer in a register while ioctl
+    ;; reads it from the stack, and the size comes back as garbage.
     (let ((r (sb-alien:alien-funcall
               (sb-alien:extern-alien "ioctl" (function sb-alien:int sb-alien:int
                                                        sb-alien:unsigned-long
+                                                       &optional
                                                        (* (sb-alien:struct winsize))))
               fd +tiocgwinsz+ (sb-alien:addr ws))))
       (if (and (zerop r) (plusp (sb-alien:slot ws 'ws-row)) (plusp (sb-alien:slot ws 'ws-col)))
