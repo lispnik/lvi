@@ -259,35 +259,49 @@
 
 (defparameter +brackets+ "()[]{}")
 
+(defun find-matching-bracket (b line col &key (min-line 0) (max-line (last-line b)) max-length)
+  "Position of the bracket matching the one at LINE, COL, searching no further
+than MIN-LINE and MAX-LINE and skipping lines longer than MAX-LENGTH. Returns
+NIL if there is none. In a highlighted buffer, brackets in strings and comments
+only match each other."
+  (let* ((s (line-text b line))
+         (idx (and (< -1 col (length s)) (position (char s col) +brackets+))))
+    (when idx
+      (let* ((open-p (evenp idx))
+             (open (char +brackets+ (if open-p idx (1- idx))))
+             (close (char +brackets+ (if open-p (1+ idx) idx)))
+             (literal (syntax-literal-p (syntax-line-attrs b line s) col))
+             (depth 0))
+        (flet ((scan (l str from to step)
+                 (unless (and max-length (> (length str) max-length))
+                   (let ((attrs (syntax-line-attrs b l str)))
+                     (loop for c = from then (+ c step)
+                           until (if (plusp step) (> c to) (< c to))
+                           do (let ((x (char str c)))
+                                (when (and (or (char= x open) (char= x close))
+                                           (eq literal (syntax-literal-p attrs c)))
+                                  (if (char= x (if open-p open close))
+                                      (incf depth)
+                                      (progn (decf depth)
+                                             (when (zerop depth)
+                                               (return-from find-matching-bracket (values l c))))))))))))
+          (if open-p
+              (loop for l from line to (min max-line (last-line b))
+                    for str = (line-text b l)
+                    do (scan l str (if (= l line) col 0) (1- (length str)) 1))
+              (loop for l from line downto (max min-line 0)
+                    for str = (line-text b l)
+                    do (scan l str (if (= l line) col (1- (length str))) 0 -1)))
+          nil)))))
+
 (defun matching-bracket (b line col)
   "Position of the bracket matching the first bracket at or after COL on LINE."
   (let* ((s (line-text b line))
          (i (position-if (lambda (ch) (find ch +brackets+)) s :start (min col (length s)))))
     (unless i (motion-failed))
-    (let* ((ch (char s i))
-           (idx (position ch +brackets+))
-           (open-p (evenp idx))
-           (open (char +brackets+ (if open-p idx (1- idx))))
-           (close (char +brackets+ (if open-p (1+ idx) idx)))
-           (depth 0))
-      (if open-p
-          (loop for l from line to (last-line b)
-                for str = (line-text b l)
-                do (loop for c from (if (= l line) i 0) below (length str)
-                         for x = (char str c)
-                         do (cond ((char= x open) (incf depth))
-                                  ((char= x close)
-                                   (decf depth)
-                                   (when (zerop depth) (return-from matching-bracket (values l c)))))))
-          (loop for l from line downto 0
-                for str = (line-text b l)
-                do (loop for c from (if (= l line) i (1- (length str))) downto 0
-                         for x = (char str c)
-                         do (cond ((char= x close) (incf depth))
-                                  ((char= x open)
-                                   (decf depth)
-                                   (when (zerop depth) (return-from matching-bracket (values l c))))))))
-      (motion-failed))))
+    (multiple-value-bind (l c) (find-matching-bracket b line i)
+      (unless l (motion-failed))
+      (values l c))))
 
 (defmotion match-pair ("%") (:kind :inclusive :jump t) (ed line col count)
   (if count

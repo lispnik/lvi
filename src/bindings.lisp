@@ -290,6 +290,8 @@ when the keys repeat SELF-KEYS (dd, cc, g~~)."
                                                                      (offset-line (editor-buffer ed)
                                                                                   (repl-input-start (current-repl ed))))))
            (repl-submit ed))
+          ((and (motion-p b) (eq (motion-name b) 'next-line-start) (list-buffer-p ed))
+           (select-list-entry ed))
           ((motion-p b)
            (move-by-motion ed b (cmd-count cmd) (cmd-char cmd)))
           ((command-p b)

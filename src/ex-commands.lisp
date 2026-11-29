@@ -195,11 +195,11 @@
 (defex "edit" (:abbrev "e" :range :none :bang t) (ed inv)
   (when (and (string= (trim-blanks (exinv-args inv)) "#") (editor-alternate-buffer ed))
     (unless (or (exinv-bang inv) (not (buffer-modified-p (editor-buffer ed)))
-                (eq (buffer-kind (editor-alternate-buffer ed)) :repl))
+                (not (eq (buffer-kind (editor-alternate-buffer ed)) :file)))
       (ex-error "No write since last change (add ! to override)"))
     (return-from ex (switch-to-buffer ed (editor-alternate-buffer ed))))
-  (when (repl-buffer-p ed)
-    ;; Leaving the REPL for a file: keep the REPL as the alternate buffer.
+  (when (not (eq (buffer-kind (editor-buffer ed)) :file))
+    ;; Leaving the REPL (or a list) for a file: keep the REPL as the alternate buffer.
     (let ((name (file-arg ed (exinv-args inv))))
       (unless name (ex-error "No file name"))
       (let ((file-buffer (editor-alternate-buffer ed)))
@@ -928,9 +928,6 @@ it with a single edit; marks on the range are put back on their lines."
   (set-message ed "lvi ~A — a vi clone in Common Lisp (~A ~A)"
                (asdf:component-version (asdf:find-system "lvi" nil))
                (lisp-implementation-type) (lisp-implementation-version)))
-
-(defex "help" (:abbrev "h" :range :none) (ed inv)
-  (set-message ed "lvi: vi commands plus :s :g :normal :set :map; see README.md"))
 
 (defex "lisp" (:range :none :bar nil) (ed inv)
   (let ((*package* (find-package '#:lvi-user))

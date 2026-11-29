@@ -64,7 +64,14 @@
    (swap-changes :initform 0 :accessor editor-swap-changes)
    (seen-root :initform nil :accessor editor-seen-root)
    (alternate-buffer :initform nil :accessor editor-alternate-buffer)
-   (repl :initform nil :accessor editor-repl)))
+   (repl :initform nil :accessor editor-repl)
+   (tag-stack :initform '() :accessor editor-tag-stack
+              :documentation "Places ^] jumped from: (buffer path line col), newest first.")
+   (matches :initform '() :accessor editor-matches
+            :documentation "Locations found by the last ^], :tag or :xref.")
+   (match-index :initform 0 :accessor editor-match-index)
+   (match-title :initform "" :accessor editor-match-title)
+   (list-buffer :initform nil :accessor editor-list-buffer)))
 
 ;;; Cursor
 
@@ -305,7 +312,10 @@ forever once empty, so a :normal argument can never read the terminal."
 ;;; Files
 
 (defun buffer-display-name (b)
-  (if (buffer-pathname b) (namestring (buffer-pathname b)) "[No Name]"))
+  (cond ((buffer-pathname b) (namestring (buffer-pathname b)))
+        ((eq (buffer-kind b) :list) "[Locations]")
+        ((eq (buffer-kind b) :help) "[Help]")
+        (t "[No Name]")))
 
 (defun file-info-message (ed)
   (let* ((b (editor-buffer ed))

@@ -9,9 +9,39 @@
 (in-package #:lvi)
 
 ;;; Attributes: 0 normal, 1 visual, 2 search match, 3 error, 4 filler (~ @), 5 line number,
-;;; 6 status line
+;;; 6 status line, then syntax (see syntax.lisp): 7 comment, 8 string, 9 keyword,
+;;; 10 special form, 11 defined name, 12 matching bracket
 (defparameter *attr-sgr*
-  (vector "0" "0;7" "0;30;43" "0;97;41" "0;34" "0;33" "0;1;7"))
+  (vector "0" "0;7" "0;30;43" "0;97;41" "0;34" "0;33" "0;1;7"
+          "0;36" "0;32" "0;35" "0;1" "0;1;34" "0;30;46")
+  "SGR parameters for each display attribute.")
+
+(defvar *bracket-match* '()
+  "Positions (line col) of brackets to highlight in the frame being rendered.")
+
+(defun cursor-bracket-match (ed)
+  "The bracket at the cursor (or just before it in insert mode) and its match,
+when the match is in the window."
+  (when (and (option :showmatch) (not (visual-mode ed)))
+    (let* ((b (editor-buffer ed))
+           (line (cursor-line ed))
+           (s (line-text b line))
+           (col (cursor-col ed))
+           (at (cond ((> (length s) *syntax-max-line*) nil)
+                     ((and (< col (length s)) (find (char s col) +brackets+)) col)
+                     ((and (insert-like-mode-p ed) (< 0 col (1+ (length s)))
+                           (find (char s (1- col)) +brackets+))
+                      (1- col)))))
+      (when at
+        (multiple-value-bind (l c)
+            (find-matching-bracket b line at
+                                   :min-line (window-top ed)
+                                   :max-line (+ (window-top ed) (editor-text-rows ed))
+                                   :max-length *syntax-max-line*)
+          (when l
+            (if (= at col)
+                (list (list l c))
+                (list (list l c) (list line at)))))))))
 
 (defstruct (grid (:constructor %make-grid))
   (rows 0 :type fixnum)
@@ -90,12 +120,17 @@ each character starts. Returns (values cells attrs starts)."
         (starts (make-array (1+ (length string))))
         (vcol 0)
         (len (length string))
-        (ranges (highlight-ranges ed line string)))
+        (ranges (highlight-ranges ed line string))
+        (syntax (syntax-line-attrs (editor-buffer ed) line string))
+        (brackets (loop for (l c) in *bracket-match* when (= l line) collect c)))
     (multiple-value-bind (sel-s sel-e) (selection-cols ed line len)
       (flet ((attr-for (i)
+               ;; Selection, then search matches, then the matching bracket, then syntax.
                (cond ((and sel-s (<= sel-s i) (< i sel-e)) 1)
-                     (t (or (third (find-if (lambda (r) (and (<= (first r) i) (< i (second r)))) ranges))
-                            0)))))
+                     ((third (find-if (lambda (r) (and (<= (first r) i) (< i (second r)))) ranges)))
+                     ((member i brackets) +attr-match+)
+                     (syntax (aref syntax i))
+                     (t 0))))
         (dotimes (i len)
           (let* ((ch (char string i))
                  (cl (char-cells ch vcol))
@@ -227,7 +262,8 @@ each character starts. Returns (values cells attrs starts)."
          (width (text-width ed))
          (wrap (option :wrap))
          (r 0) (line (window-top ed))
-         (cur-r 0) (cur-c nw))
+         (cur-r 0) (cur-c nw)
+         (*bracket-match* (cursor-bracket-match ed)))
     (loop while (and (< r text-rows) (<= line (last-line b))) do
       (multiple-value-bind (cells attrs starts) (layout-line ed (line-text b line) line width)
         (let* ((n (fill-pointer cells))

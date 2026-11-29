@@ -42,7 +42,7 @@ Normal mode
 - Operators: `d c y < > ! = gq g~ gu gU`, with counts on both sides (`2d3w`), doubled forms (`dd`, `>>`, `guu`).
 - Text objects: `iw aw iW aW i( a( ib i[ i{ iB i< i" i' i` ip ap` and their `a` forms.
 - Commands: `i a I A o O R x X D C s S Y p P r J gJ ~ u U ^R . m q @ @@ @: & K ZZ ZQ`,
-  `^A ^X ^G ^L ^E ^Y ^D ^U ^F ^B zt zz zb ^^ ^Z`, registers `"a`–`"z` (`"A` appends),
+  `^A ^X ^G ^L ^E ^Y ^D ^U ^F ^B zt zz zb ^^ ^Z ^] ^T`, registers `"a`–`"z` (`"A` appends),
   `"0`–`"9`, `"-`, `"_`, `".`, `":`, `"/`, `"%`, `"+` (OSC 52 clipboard).
 - vi's operator rules: `cw` acts as `ce`, `dw` stops at end of line, exclusive motions
   ending in column 0 become inclusive or linewise, a failing motion cancels the operator.
@@ -64,14 +64,34 @@ and hanging indents.
 Ex: addresses `N . $ 'x /re/ ?re? \/ +N -N` with `,` `;` `%`; commands
 `w wq x q qa e r f n prev rew args cd pwd d y pu m co t j > < k mark u redo p nu # l =`,
 `s & ~ g v normal set map noremap imap inoremap nnoremap unmap ab una ! sh so noh registers
-marks suspend version lisp execute autocmd recover preserve`, plus the Lisp commands under
-"REPL". `:s` supports `& \0-\9 \u \l \U \L \E \r ~` and flags `g c i I n e &`
+marks suspend version lisp execute autocmd recover preserve tag pop tnext tprevious tselect
+xref`, plus the Lisp commands under "REPL". `:s` supports `& \0-\9 \u \l \U \L \E \r ~` and flags `g c i I n e &`
 with a count; `:g` uses two passes with line marks, so `:g/x/m0` and `:g/x/d` are correct,
 and undoes in one step.
 
 Options: `tabstop shiftwidth autoindent expandtab ignorecase smartcase wrapscan magic
 number list wrap showmode ruler scrolloff hlsearch fixeol report undolevels timeoutlen
-shell readonly textwidth lisp lispwords equalprg swapfile laststatus statusline` (with vi abbreviations, `no`, `inv`, `!`, `?`, `&`, `+=`, `-=`).
+shell readonly textwidth lisp lispwords equalprg swapfile laststatus statusline syntax
+showmatch` (with vi abbreviations, `no`, `inv`, `!`, `?`, `&`, `+=`, `-=`).
+
+Help: `:help` opens a buffer listing every ex command, normal- and visual-mode key, text
+object, register, option (with its current value) and autocmd event. It is generated from
+the running editor's tables, so commands, keys and options defined in `init.lisp` appear
+too. `:help topic` jumps to an ex command (`:help :s`), a key (`:help dd`, `:help ^]`,
+`:help v_o` for visual mode), an option (`:help tabstop`) or a section (`:help options`);
+`^^` returns to the file. `(lvi::ex-doc "name" "args" "description")` describes your own ex
+command.
+
+Syntax highlighting: Lisp files (`lisp` set, see `=` above) are highlighted when `syntax` is
+set (the default; `:set nosyntax` turns it off): comments including nested `#| |#`, strings
+and character literals, `:keywords`, `&lambda-list` words, the operators in `lispwords` plus
+`def*`, `with-*`, `do-*` and the common special forms, and the name a `def*` form defines.
+It is lexical and needs no connection. Lines over 10,000 characters and buffers over 8
+million characters are left plain. `showmatch` (default on) highlights the bracket matching
+the one at the cursor, or the one just typed in insert mode. In a highlighted buffer `%` and
+`showmatch` ignore brackets in strings, character literals and comments. The colours are the
+SGR strings in `lvi::*attr-sgr*`, indexes 7–12 (comment, string, keyword, special form,
+defined name, matching bracket), which `init.lisp` can change.
 
 Files: UTF-8 with invalid bytes reported as `[converted]`, CRLF files kept CRLF, missing
 final newline reported as `[noeol]` (restored on write unless `nofixeol`), atomic writes
@@ -111,6 +131,23 @@ From a source buffer: `:eval` evaluates the top-level form at the cursor (or a r
 `:load` and `:compile` load or compile the file in the connected Lisp, `:describe sym` and
 `K` describe the symbol under the cursor (`K` runs `man` when not connected), `:interrupt`
 interrupts the evaluation, `:disconnect` closes the connection.
+
+## Navigation
+
+- `^]` (or `:tag name`) jumps to the definition of the symbol under the cursor and `^T` (or
+  `:pop`) returns, through a tag stack. With a connection the Lisp is asked, in the package
+  of the nearest `in-package` form above the cursor. Without one, or when the Lisp knows
+  nothing, lvi looks for a `(def... name` form in the current buffer and then in a ctags
+  `tags` file beside the file or in the working directory.
+- When there are several definitions (a generic function and its methods), `^]` goes to the
+  first and reports the count; `:tnext` and `:tprevious` step through them, `:tselect N`
+  jumps to one, and `:tselect` alone opens them in a list buffer.
+- `:xref [kind] [name]` asks the connected Lisp for cross references and opens the list
+  buffer. Kinds: `calls` (the default: who calls it), `callees`, `references`, `binds`,
+  `sets`, `macroexpands`, `specializes`. The name defaults to the symbol under the cursor.
+- In the list buffer Enter jumps to the entry on the cursor line, `^T` comes back to the
+  list, and `^^` switches between the list and the file.
+- A jump never abandons unsaved changes: it fails with "No write since last change" instead.
 
 Code evaluated in lvi's own Swank server runs on a Swank thread; wrap anything that touches
 the editor in `lvi:in-editor`, which runs it on the editor thread between keystrokes:
@@ -169,6 +206,7 @@ evaluated in `lvi-user` and their printed value spliced in.
 | `src/rope.lisp` | Persistent AVL rope with cached char/newline counts |
 | `src/buffer.lisp` | Buffer, line/offset mapping, marks, Fenwick-tree tracker sets for `:g` |
 | `src/files.lisp` | Encoding, CRLF, atomic writes |
+| `src/syntax.lisp` | Lisp lexer, per-buffer cache of line start states |
 | `src/editor.lisp` | Editor state, key sources (terminal, macros, mappings), change groups, undo, `U` |
 | `src/remote.lisp` | `call-in-editor` queue for other threads |
 | `src/bindings.lisp` | Keymaps, `def*` macros, command parser, `motion->region` rules |
@@ -180,9 +218,11 @@ evaluated in `lvi-user` and their printed value spliced in.
 | `src/hooks.lisp` | `defhook`, `:autocmd`, `:execute` |
 | `src/swap.lisp` | Swap files and recovery |
 | `src/repl.lisp` | Swank server, Swank client, REPL buffer, `:eval :load :compile :describe K` |
+| `src/tags.lisp` | `^] ^T :tag :tselect`, tags files, `:xref`, the list buffer |
+| `src/help.lisp` | `:help`, built from the command, key and option tables |
 | `src/terminal.lisp` | Raw mode via sb-posix, key decoding, SIGWINCH (the porting surface) |
 | `src/display.lisp` | Render to a cell grid, diff to escape sequences |
-| `t/` | fiveam suites: rope model tests, key-driven behaviour, ex, files, display, swap, a live Swank round trip |
+| `t/` | fiveam suites: rope model tests, key-driven behaviour, ex, files, display, syntax and tags, help, swap, a live Swank round trip |
 
 ## Differences from the design document
 

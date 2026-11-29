@@ -157,6 +157,37 @@
 (defun rope-string (r)
   (rope-substring r 0 (rope-chars r)))
 
+(defun rope-mismatch (a b)
+  "Offset of the first character at which ropes A and B differ, or NIL if they
+hold the same text. Leaves the two share are skipped without being compared."
+  (unless (eq a b)
+    (let ((sa (list a)) (sb (list b)) (la nil) (lb nil) (pa 0) (pb 0) (off 0))
+      (declare (type fixnum pa pb off))
+      (flet ((next-leaf (stack)
+               (loop
+                 (let ((n (pop stack)))
+                   (cond ((null n) (return (values nil nil)))
+                         ((leaf-p n) (unless (zerop (rope-chars n)) (return (values n stack))))
+                         (t (push (branch-right n) stack)
+                            (push (branch-left n) stack)))))))
+        (loop
+          (when (or (null la) (= pa (rope-chars la)))
+            (multiple-value-setq (la sa) (next-leaf sa))
+            (setf pa 0))
+          (when (or (null lb) (= pb (rope-chars lb)))
+            (multiple-value-setq (lb sb) (next-leaf sb))
+            (setf pb 0))
+          (cond ((and (null la) (null lb)) (return nil))
+                ((or (null la) (null lb)) (return off))
+                ((and (eq la lb) (= pa pb))
+                 (incf off (- (rope-chars la) pa))
+                 (setf pa (rope-chars la) pb pa))
+                (t (let* ((n (min (- (rope-chars la) pa) (- (rope-chars lb) pb)))
+                          (m (mismatch (leaf-text la) (leaf-text lb)
+                                       :start1 pa :end1 (+ pa n) :start2 pb :end2 (+ pb n))))
+                     (when m (return (+ off (- m pa))))
+                     (incf off n) (incf pa n) (incf pb n)))))))))
+
 (defun rope-char (r i)
   (loop
     (if (leaf-p r)
