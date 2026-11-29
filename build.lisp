@@ -3,7 +3,8 @@
 ;;;; SPDX-License-Identifier: MIT
 ;;;; Copyright (C) 2026 Matthew Kennedy <burnsidemk@gmail.com>
 ;;;;
-;;;; Usage: sbcl --non-interactive --load build.lisp
+;;;; Usage: sbcl --dynamic-space-size 8GB --non-interactive --load build.lisp
+;;;; The heap size given here is saved into the executable (:save-runtime-options).
 ;;;; Dependencies come from ocicl (via your ~/.sbclrc) or any ASDF source registry.
 
 (require :asdf)

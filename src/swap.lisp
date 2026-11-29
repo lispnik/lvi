@@ -14,6 +14,7 @@
 (defvar *swap-directory* nil "Override the swap directory (tests).")
 (defparameter +swap-changes+ 200)
 (defparameter +swap-idle-seconds+ 4)
+(defparameter +swap-chunk-chars+ 65536 "Characters encoded per write when saving a swap file.")
 
 (defun swap-directory ()
   (or *swap-directory*
@@ -66,12 +67,19 @@
                              (sb-posix:getpid)
                              (if (buffer-pathname b) (namestring (merge-pathnames (buffer-pathname b))) "")
                              (cursor-line ed) (cursor-col ed) (get-universal-time)))
-             (octets (sb-ext:string-to-octets (concatenate 'string header (buffer-string b))
-                                              :external-format :utf-8))
-             (tmp (concatenate 'string path ".tmp")))
+             (tmp (concatenate 'string path ".tmp"))
+             (text (buffer-text b))
+             (len (rope-chars text)))
         (with-open-file (out (uiop:parse-native-namestring tmp) :direction :output
                              :element-type '(unsigned-byte 8) :if-exists :supersede)
-          (write-sequence octets out))
+          (write-sequence (sb-ext:string-to-octets header :external-format :utf-8) out)
+          ;; Encode in pieces: a whole-buffer copy of a large file exhausts the heap.
+          (loop for start from 0 below len by +swap-chunk-chars+
+                do (write-sequence
+                    (sb-ext:string-to-octets
+                     (rope-substring text start (min len (+ start +swap-chunk-chars+)))
+                     :external-format :utf-8)
+                    out)))
         (sb-posix:chmod tmp #o600)
         (sb-posix:rename tmp path)
         (setf (editor-swap-root ed) (buffer-text b)

@@ -16,8 +16,12 @@ SOURCES := lvi.asd $(wildcard src/*.lisp)
 
 all: lvi
 
+# The heap size is saved into the executable; SBCL's default (often 1GB) is too
+# small to edit files of a few tens of megabytes.
+HEAP ?= 8GB
+
 lvi: $(SOURCES) build.lisp
-	$(SBCL) --non-interactive --load build.lisp
+	$(SBCL) --dynamic-space-size $(HEAP) --non-interactive --load build.lisp
 
 test:
 	$(SBCL) --non-interactive \
