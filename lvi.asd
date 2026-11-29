@@ -37,6 +37,7 @@
                (:file "visual")
                (:file "block")
                (:file "reformat")
+               (:file "sexp")
                (:file "commands")
                (:file "ex-parse")
                (:file "ex-commands")

@@ -262,19 +262,19 @@
 (defun find-matching-bracket (b line col &key (min-line 0) (max-line (last-line b)) max-length)
   "Position of the bracket matching the one at LINE, COL, searching no further
 than MIN-LINE and MAX-LINE and skipping lines longer than MAX-LENGTH. Returns
-NIL if there is none. In a highlighted buffer, brackets in strings and comments
-only match each other."
+NIL if there is none. In a Lisp buffer, brackets in strings and comments only
+match each other."
   (let* ((s (line-text b line))
          (idx (and (< -1 col (length s)) (position (char s col) +brackets+))))
     (when idx
       (let* ((open-p (evenp idx))
              (open (char +brackets+ (if open-p idx (1- idx))))
              (close (char +brackets+ (if open-p (1+ idx) idx)))
-             (literal (syntax-literal-p (syntax-line-attrs b line s) col))
+             (literal (syntax-literal-p (lisp-line-attrs b line s) col))
              (depth 0))
         (flet ((scan (l str from to step)
                  (unless (and max-length (> (length str) max-length))
-                   (let ((attrs (syntax-line-attrs b l str)))
+                   (let ((attrs (lisp-line-attrs b l str)))
                      (loop for c = from then (+ c step)
                            until (if (plusp step) (> c to) (< c to))
                            do (let ((x (char str c)))

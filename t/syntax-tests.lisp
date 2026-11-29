@@ -313,3 +313,118 @@
         (setf lvi::*editor-thread* nil)
         (when (lvi::current-repl ed)
           (lvi::swank-close (lvi::repl-connection (lvi::current-repl ed))))))))
+
+;;; Structure
+
+(defun lisp-keys (text keys)
+  (let ((ed (lisp-editor text)))
+    (result (run-keys nil keys :ed ed))))
+
+(defmacro lisp-check (text keys expected)
+  `(is (string= ,expected (lisp-keys ,text ,keys))
+       "~S on ~S: expected ~S, got ~S" ,keys ,text ,expected (lisp-keys ,text ,keys)))
+
+(test sexp-motions
+  ;; ) goes to the next element, then to the closing bracket.
+  (lisp-check "(|foo (bar baz) \"a b\" 'q)" ")" "(foo |(bar baz) \"a b\" 'q)")
+  (lisp-check "(|foo (bar baz) \"a b\" 'q)" "2)" "(foo (bar baz) |\"a b\" 'q)")
+  (lisp-check "(|foo (bar baz) \"a b\" 'q)" "3)" "(foo (bar baz) \"a b\" |'q)")
+  (lisp-check "(|foo (bar baz) \"a b\" 'q)" "4)" "(foo (bar baz) \"a b\" 'q|)")
+  (lisp-check "(foo (b|ar baz) x)" ")" "(foo (bar |baz) x)")
+  (lisp-check "(foo (bar b|az) x)" ")" "(foo (bar baz|) x)")
+  ;; ( goes to the start of the element, the previous one, then the open bracket.
+  (lisp-check "(foo (bar baz) \"a |b\" 'q)" "(" "(foo (bar baz) |\"a b\" 'q)")
+  (lisp-check "(foo (bar baz) |\"a b\" 'q)" "(" "(foo |(bar baz) \"a b\" 'q)")
+  (lisp-check "(foo (bar baz) |\"a b\" 'q)" "3(" "|(foo (bar baz) \"a b\" 'q)")
+  (lisp-check "(foo (bar b|az) x)" "2(" "(foo (|bar baz) x)")
+  (lisp-check "(foo (bar b|az) x)" "3(" "(foo |(bar baz) x)")
+  ;; Brackets in strings, character literals and comments are not structure.
+  (lisp-check "(|a \")(\" #\\( b)" ")" "(a |\")(\" #\\( b)")
+  (lisp-check "(|a \")(\" #\\( b)" "3)" "(a \")(\" #\\( |b)")
+  (lisp-check (nl "(|a ; (((" " b)") ")" (nl "(a ; (((" " |b)"))
+  (let ((ed (lisp-editor "|")))
+    ;; (The harness reads | as the cursor, so this text is set directly.)
+    (lvi::set-buffer-string (lvi:editor-buffer ed) (format nil "(a #~C ( ~C# b~% c)" #\| #\|))
+    (is (equal '(0 11) (multiple-value-list (lvi::sexp-forward (lvi:editor-buffer ed) 0 1))))
+    (is (equal '(1 1) (multiple-value-list (lvi::sexp-forward (lvi:editor-buffer ed) 0 11)))))
+  ;; Across lines and at top level.
+  (lisp-check (nl "|(defun a ())" "" ";; note" "(defun b ())") ")" (nl "(defun a ())" "" ";; note" "|(defun b ())"))
+  (lisp-check (nl "(defun a ())" "" ";; note" "|(defun b ())") "(" (nl "|(defun a ())" "" ";; note" "(defun b ())"))
+  (lisp-check (nl "(defun a ()" "  1)" "(defun b ()" "  |2)") "5(" (nl "|(defun a ()" "  1)" "(defun b ()" "  2)"))
+  ;; Operators use them.
+  (lisp-check "(foo |(bar baz) x)" "d)" "(foo |x)")
+  (lisp-check "(foo (bar baz) |x)" "d(" "(foo |x)")
+  ;; Without 'lisp' they are sentence motions.
+  (check "|One. Two (x y)." ")" "One. |Two (x y)."))
+
+(test top-level-form-motions
+  (let ((text (nl "(defun a ()" "  1)" "" "\"(not a form\"" "(defun |b ()" "  2)" "" "(defun c ())")))
+    (lisp-check text "}" (nl "(defun a ()" "  1)" "" "\"(not a form\"" "(defun b ()" "  2)" "" "|(defun c ())"))
+    (lisp-check text "{" (nl "(defun a ()" "  1)" "" "\"(not a form\"" "|(defun b ()" "  2)" "" "(defun c ())"))
+    (lisp-check text "2{" (nl "|(defun a ()" "  1)" "" "\"(not a form\"" "(defun b ()" "  2)" "" "(defun c ())")))
+  ;; A paren in column 0 inside a string does not start a form.
+  (lisp-check (nl "(defun |a ()" "  \"doc" "(still doc\")" "(defun b ())") "}"
+              (nl "(defun a ()" "  \"doc" "(still doc\")" "|(defun b ())")))
+
+(test nesting-motions
+  (lisp-check "(a (b (c |d) e) f)" "[(" "(a (b |(c d) e) f)")
+  (lisp-check "(a (b (c |d) e) f)" "2[(" "(a |(b (c d) e) f)")
+  (lisp-check "(a (b (c |d) e) f)" "])" "(a (b (c d|) e) f)")
+  (lisp-check "(a (b (c |d) e) f)" "2])" "(a (b (c d) e|) f)")
+  (lisp-check "(a (b |(c d) e) f)" "])" "(a (b (c d|) e) f)")
+  (lisp-check "(a \")\" (b |c \"(\") d)" "])" "(a \")\" (b c \"(\"|) d)")
+  (lisp-check "(|a (b c) d)" "](" "(a (|b c) d)")
+  (lisp-check "(a |(b (c)) d)" "](" "(a (|b (c)) d)")
+  (lisp-check "(a |(b (c)) d)" "2](" "(a (b (|c)) d)")
+  (lisp-check "(a (b |c) (d))" "](" "(a (b |c) (d))")
+  (lisp-check "(a (b (c |d) e) f)" "d])" "(a (b (c |) e) f)"))
+
+(test element-text-objects
+  (lisp-check "(foo (b|ar baz) \"a b\")" "die" "(foo (| baz) \"a b\")")
+  (lisp-check "(foo (b|ar baz) \"a b\")" "dae" "(foo (|baz) \"a b\")")
+  (lisp-check "(foo |(bar baz) \"a b\")" "dae" "(foo |\"a b\")")
+  (lisp-check "(foo (bar baz|) \"a b\")" "die" "(foo | \"a b\")")
+  (lisp-check "(foo (bar baz) \"a| b\")" "dae" "(foo (bar baz)|)")
+  (lisp-check "(foo |'(bar) #'car x)" "die" "(foo | #'car x)")
+  (lisp-check "(foo '(bar) #'c|ar x)" "die" "(foo '(bar) | x)")
+  (lisp-check "(foo | bar baz)" "d2ae" "(foo|)")
+  (lisp-check "(a |b c)" "yiePP" "(a |bbb c)")
+  (lisp-check (nl "(defun a ()" "  (li|st 1" "        2))") "die" (nl "(defun a ()" "  (| 1" "        2))")))
+
+(test top-form-text-objects
+  (let ((text (nl "(defun a () 1)" "" "(defun b ()" "  (li|st 2))" "" "" "(defun c () 3)")))
+    (lisp-check text "daF" (nl "(defun a () 1)" "" "|(defun c () 3)"))
+    (lisp-check text "diF" (nl "(defun a () 1)" "" "|" "" "" "(defun c () 3)"))
+    (is (string= (nl "(defun b ()" "  (list 2))")
+                 (lvi::reg-text (lvi:register-get (run-keys nil "yiF" :ed (lisp-editor text)) nil))))))
+
+(test bracket-objects-skip-literals
+  (lisp-check "(foo \")\" b|ar \"(\" baz)" "di(" "(|)")
+  (lisp-check "(foo (bar |x #\\) y) baz)" "di(" "(foo (|) baz)")
+  (lisp-check (nl "(foo ; )" "  b|ar)") "da(" "|")
+  ;; Inside a string the brackets of the string are used.
+  (lisp-check "(foo \"(a |b)\" c)" "di(" "(foo \"(|)\" c)")
+  ;; Without 'lisp' nothing changes.
+  (check "(foo \")\" b|ar \"(\" baz)" "di(" "(foo \")\" b|ar \"(\" baz)"))
+
+(test repl-input-is-highlighted
+  (let* ((ed (make-test-editor "|"))
+         (b (lvi:editor-buffer ed))
+         (repl (make-instance 'lvi::repl :connection nil :buffer b)))
+    (setf (lvi::buffer-kind b) :repl
+          (lvi::editor-repl ed) repl)
+    (lvi:buffer-replace b 0 0 (nl "; \"output (" "CL-USER> (defun f () \"a" "b\" :k)"))
+    (setf (lvi::repl-input repl) (lvi::add-tracker b (+ (lvi:line-start b 1) 9) t))
+    ;; Output above the prompt and the prompt itself are plain.
+    (is (null (lvi::repl-line-attrs ed 0 (lvi:line-text b 0))))
+    (let ((attrs (lvi::repl-line-attrs ed 1 (lvi:line-text b 1))))
+      (is (= 0 (aref attrs 0)))
+      (is (= lvi::+attr-form+ (aref attrs 10)))
+      (is (= lvi::+attr-definition+ (aref attrs 16)))
+      (is (= lvi::+attr-string+ (aref attrs 21))))
+    ;; The string continues on the next input line.
+    (let ((attrs (lvi::repl-line-attrs ed 2 (lvi:line-text b 2))))
+      (is (= lvi::+attr-string+ (aref attrs 0)))
+      (is (= lvi::+attr-keyword+ (aref attrs 3))))
+    (setf (lvi:option :syntax) nil)
+    (is (null (lvi::repl-line-attrs ed 1 (lvi:line-text b 1))))))

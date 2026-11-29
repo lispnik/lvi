@@ -48,7 +48,11 @@
 ;;; Brackets
 
 (defun find-enclosing (b off open close count)
-  "Offsets of the COUNTth enclosing OPEN and its matching CLOSE around OFF."
+  "Offsets of the COUNTth enclosing OPEN and its matching CLOSE around OFF.
+In Lisp code, brackets in strings and comments are not counted."
+  (when (find open "([{")
+    (multiple-value-bind (o c) (find-enclosing-code b off open close count)
+      (when o (return-from find-enclosing (values o c)))))
   (let* ((len (buffer-length b))
          (count (or count 1))
          (on-open (and (< off len) (char= (buffer-char b off) open)))

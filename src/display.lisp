@@ -16,6 +16,28 @@
           "0;36" "0;32" "0;35" "0;1" "0;1;34" "0;30;46")
   "SGR parameters for each display attribute.")
 
+(defun repl-line-attrs (ed line string)
+  "Attributes for a REPL buffer line: only the input after the prompt is Lisp."
+  (let ((repl (current-repl ed)))
+    (when (and repl (option :syntax) (plusp (length string))
+               (eq (editor-buffer ed) (repl-buffer repl))
+               (repl-input repl) (not (repl-reply repl)))
+      (let ((b (editor-buffer ed)))
+        (multiple-value-bind (il ic) (offset-pos b (repl-input-start repl))
+          (when (<= il line (+ il 500))
+            (let ((state 0) (attrs nil))
+              (loop for l from il to line
+                    do (let* ((s (if (= l line) string (line-text b l)))
+                              (from (if (= l il) (min ic (length s)) 0))
+                              (text (subseq s from))
+                              (a (and (= l line)
+                                      (make-array (length text) :element-type 'fixnum :initial-element 0))))
+                         (setf state (lisp-lex-line text state a))
+                         (when a
+                           (setf attrs (make-array (length s) :element-type 'fixnum :initial-element 0))
+                           (replace attrs a :start1 from))))
+              attrs)))))))
+
 (defvar *bracket-match* '()
   "Positions (line col) of brackets to highlight in the frame being rendered.")
 
@@ -121,7 +143,9 @@ each character starts. Returns (values cells attrs starts)."
         (vcol 0)
         (len (length string))
         (ranges (highlight-ranges ed line string))
-        (syntax (syntax-line-attrs (editor-buffer ed) line string))
+        (syntax (if (repl-buffer-p ed)
+                    (repl-line-attrs ed line string)
+                    (syntax-line-attrs (editor-buffer ed) line string)))
         (brackets (loop for (l c) in *bracket-match* when (= l line) collect c)))
     (multiple-value-bind (sel-s sel-e) (selection-cols ed line len)
       (flet ((attr-for (i)

@@ -32,10 +32,26 @@
     "multiple-value-setq" "multiple-value-call" "multiple-value-prog1" "values" "apply" "funcall")
   "Operators highlighted like the 'lispwords' forms.")
 
-(defun syntax-active-p (b)
-  (and (option :syntax) (option :lisp)
+(defun lisp-aware-p (b)
+  "True if B is lexed as Lisp, so strings and comments can be told from code."
+  (and (option :lisp)
        (eq (buffer-kind b) :file)
        (<= (buffer-length b) *syntax-max-chars*)))
+
+(defun syntax-active-p (b)
+  "True if B is displayed with syntax highlighting."
+  (and (option :syntax) (lisp-aware-p b)))
+
+(defun lisp-token-end (s j)
+  "Index just past the symbol or number in S that starts at J."
+  (let ((n (length s)))
+    (loop while (and (< j n) (not (lisp-delimiter-p (char s j))))
+          do (let ((ch (char s j)))
+               (cond ((char= ch #\\) (incf j 2))
+                     ((char= ch #\|)
+                      (setf j (1+ (or (position #\| s :start (1+ j)) n))))
+                     (t (incf j)))))
+    (min j n)))
 
 (defvar *lisp-form-table* (cons nil nil)
   "(lispwords-value . hash table of highlighted operator names).")
@@ -74,14 +90,7 @@ highlighted character is stored in it."
     (labels ((paint (start end attr)
                (when attrs (fill attrs attr :start start :end (min end n))))
              (next-is (ch) (and (< (1+ i) n) (char= (char s (1+ i)) ch)))
-             (token-end (j)
-               (loop while (and (< j n) (not (lisp-delimiter-p (char s j))))
-                     do (let ((ch (char s j)))
-                          (cond ((char= ch #\\) (incf j 2))
-                                ((char= ch #\|)
-                                 (setf j (1+ (or (position #\| s :start (1+ j)) n))))
-                                (t (incf j)))))
-               (min j n)))
+             (token-end (j) (lisp-token-end s j)))
       (loop while (< i n) do
         (cond
           ((= state -1)
@@ -181,13 +190,17 @@ highlighted character is stored in it."
                      known (1- line)))))
     (aref states (min line (1- (fill-pointer states))))))
 
-(defun syntax-line-attrs (b line string)
+(defun lisp-line-attrs (b line string)
   "A vector giving the attribute of each character of STRING (the text of
-LINE), or NIL when the buffer is not highlighted."
-  (when (and (syntax-active-p b) (plusp (length string)))
+LINE), or NIL when the buffer is not lexed as Lisp."
+  (when (and (lisp-aware-p b) (plusp (length string)))
     (let ((attrs (make-array (length string) :element-type 'fixnum :initial-element 0)))
       (lisp-lex-line string (syntax-state-at b line) attrs)
       attrs)))
+
+(defun syntax-line-attrs (b line string)
+  "Like LISP-LINE-ATTRS, but NIL when highlighting is switched off."
+  (and (option :syntax) (lisp-line-attrs b line string)))
 
 (defun syntax-literal-p (attrs i)
   "True if character I lies in a string, character literal or comment."

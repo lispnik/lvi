@@ -37,10 +37,10 @@ Startup reads `$EXINIT` or `~/.exrc` (ex commands), then
 ## What is implemented
 
 Normal mode
-- Motions: `h j k l w W b B e E ge gE 0 ^ $ | f F t T ; , % G gg H M L { } ( ) [[ ]] + - _ <CR>`,
+- Motions: `h j k l w W b B e E ge gE 0 ^ $ | f F t T ; , % G gg H M L { } ( ) [[ ]] [( ]) ]( + - _ <CR>`,
   `/ ? n N * #` (with `/pat/e+1`-style offsets), `' `` ` and `''`.
 - Operators: `d c y < > ! = gq g~ gu gU`, with counts on both sides (`2d3w`), doubled forms (`dd`, `>>`, `guu`).
-- Text objects: `iw aw iW aW i( a( ib i[ i{ iB i< i" i' i` ip ap` and their `a` forms.
+- Text objects: `iw aw iW aW i( a( ib i[ i{ iB i< i" i' i` ip ap ie ae iF aF` and their `a` forms.
 - Commands: `i a I A o O R x X D C s S Y p P r J gJ ~ u U ^R . m q @ @@ @: & K ZZ ZQ`,
   `^A ^X ^G ^L ^E ^Y ^D ^U ^F ^B zt zz zb ^^ ^Z ^] ^T`, registers `"a`–`"z` (`"A` appends),
   `"0`–`"9`, `"-`, `"_`, `".`, `":`, `"/`, `"%`, `"+` (OSC 52 clipboard).
@@ -88,10 +88,25 @@ and character literals, `:keywords`, `&lambda-list` words, the operators in `lis
 `def*`, `with-*`, `do-*` and the common special forms, and the name a `def*` form defines.
 It is lexical and needs no connection. Lines over 10,000 characters and buffers over 8
 million characters are left plain. `showmatch` (default on) highlights the bracket matching
-the one at the cursor, or the one just typed in insert mode. In a highlighted buffer `%` and
-`showmatch` ignore brackets in strings, character literals and comments. The colours are the
+the one at the cursor, or the one just typed in insert mode. In the REPL buffer the input
+after the prompt is highlighted. The colours are the
 SGR strings in `lvi::*attr-sgr*`, indexes 7–12 (comment, string, keyword, special form,
 defined name, matching bracket), which `init.lisp` can change.
+
+Lisp structure: with `lisp` set, the editor tells code from strings, character literals and
+comments (whether or not `syntax` is on), and:
+- `(` and `)` move by s-expression: `)` to the start of the next element, or to the closing
+  bracket after the last one; `(` to the start of the current element, then the previous
+  one, then the opening bracket. An element is an atom, string or list with its prefix
+  (`'x`, `#'f`, `,@body`).
+- `{` and `}` move to the previous and next top-level form (an open paren in column 0).
+- `[(` and `])` go to the bracket that opens or closes the enclosing list, and `](` moves
+  into the next list. These three work in any file.
+- `ie` / `ae` select the element at the cursor (`ae` with adjoining white space), and
+  `iF` / `aF` the whole top-level form (`aF` linewise, with the blank lines after it).
+- `%`, `showmatch` and the bracket objects `i(` `a(` `i[` `i{` ignore brackets in strings,
+  character literals and comments.
+Without `lisp`, `( ) { }` are vi's sentence and paragraph motions.
 
 Files: UTF-8 with invalid bytes reported as `[converted]`, CRLF files kept CRLF, missing
 final newline reported as `[noeol]` (restored on write unless `nofixeol`), atomic writes
@@ -213,6 +228,7 @@ evaluated in `lvi-user` and their printed value spliced in.
 | `src/motions.lisp`, `textobjects.lisp`, `operators.lisp`, `commands.lisp` | Normal mode |
 | `src/insert.lisp`, `visual.lisp`, `block.lisp`, `cmdline.lisp` | Other modes |
 | `src/reformat.lisp` | `=` (Lisp and bracket indenters) and `gq` |
+| `src/sexp.lisp` | S-expression motions and text objects |
 | `src/regex.lisp`, `search.lisp` | vi patterns translated to cl-ppcre, line-wise search |
 | `src/ex-parse.lisp`, `ex-commands.lisp` | Ex language |
 | `src/hooks.lisp` | `defhook`, `:autocmd`, `:execute` |
