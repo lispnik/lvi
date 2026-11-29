@@ -36,7 +36,9 @@
   (let ((p (buffer-pathname b)))
     (if p
         (substitute #\% #\/ (namestring (merge-pathnames p)))
-        (format nil "%noname-~D" (sb-posix:getpid)))))
+        ;; Unnamed buffers after the first need names of their own.
+        (format nil "%noname-~D~@[-~D~]" (sb-posix:getpid)
+                (and (buffer-number b) (> (buffer-number b) 1) (buffer-number b))))))
 
 (defun swap-candidates (b)
   "Possible swap file names for B: .swp, .swo, .swn ... .swa"
@@ -72,13 +74,12 @@
              (len (rope-chars text)))
         (with-open-file (out (uiop:parse-native-namestring tmp) :direction :output
                              :element-type '(unsigned-byte 8) :if-exists :supersede)
-          (write-sequence (sb-ext:string-to-octets header :external-format :utf-8) out)
+          (write-sequence (encode-string header) out)
           ;; Encode in pieces: a whole-buffer copy of a large file exhausts the heap.
           (loop for start from 0 below len by +swap-chunk-chars+
                 do (write-sequence
-                    (sb-ext:string-to-octets
-                     (rope-substring text start (min len (+ start +swap-chunk-chars+)))
-                     :external-format :utf-8)
+                    (encode-string
+                     (rope-substring text start (min len (+ start +swap-chunk-chars+))))
                     out)))
         (sb-posix:chmod tmp #o600)
         (sb-posix:rename tmp path)
@@ -86,11 +87,14 @@
               (editor-swap-changes ed) 0)
         path))))
 
-(defun remove-swap (ed)
-  (let ((path (editor-swap-path ed)))
+(defun remove-buffer-swap (b)
+  (let ((path (buffer-swap-path b)))
     (when (and path (native-probe path))
       (ignore-errors (delete-file (uiop:parse-native-namestring path))))
-    (setf (editor-swap-root ed) nil)))
+    (setf (buffer-swap-root b) nil)))
+
+(defun remove-swap (ed)
+  (remove-buffer-swap (editor-buffer ed)))
 
 (defun swap-after-command (ed)
   "Called after each command: count changes, write after +swap-changes+,

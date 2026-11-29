@@ -42,7 +42,7 @@ Normal mode
 - Operators: `d c y < > ! = gq g~ gu gU`, with counts on both sides (`2d3w`), doubled forms (`dd`, `>>`, `guu`).
 - Text objects: `iw aw iW aW i( a( ib i[ i{ iB i< i" i' i` ip ap ie ae iF aF` and their `a` forms.
 - Commands: `i a I A o O R x X D C s S Y p P r J gJ ~ u U ^R . m q @ @@ @: & K ZZ ZQ`,
-  `^A ^X ^G ^L ^E ^Y ^D ^U ^F ^B zt zz zb ^^ ^Z ^] ^T`, registers `"a`–`"z` (`"A` appends),
+  `^A ^X ^G ^L ^E ^Y ^D ^U ^F ^B zt zz zb ^^ ^Z ^] ^T`, the `^W` window keys, registers `"a`–`"z` (`"A` appends),
   `"0`–`"9`, `"-`, `"_`, `".`, `":`, `"/`, `"%`, `"+` (OSC 52 clipboard).
 - vi's operator rules: `cw` acts as `ce`, `dw` stops at end of line, exclusive motions
   ending in column 0 become inclusive or linewise, a failing motion cancels the operator.
@@ -65,14 +65,14 @@ Ex: addresses `N . $ 'x /re/ ?re? \/ +N -N` with `,` `;` `%`; commands
 `w wq x q qa e r f n prev rew args cd pwd d y pu m co t j > < k mark u redo p nu # l =`,
 `s & ~ g v normal set map noremap imap inoremap nnoremap unmap ab una ! sh so noh registers
 marks suspend version lisp execute autocmd recover preserve tag pop tnext tprevious tselect
-xref`, plus the Lisp commands under "REPL". `:s` supports `& \0-\9 \u \l \U \L \E \r ~` and flags `g c i I n e &`
+xref ls buffer bnext bprevious bdelete sbuffer split vsplit new vnew close only`, plus the Lisp commands under "REPL". `:s` supports `& \0-\9 \u \l \U \L \E \r ~` and flags `g c i I n e &`
 with a count; `:g` uses two passes with line marks, so `:g/x/m0` and `:g/x/d` are correct,
 and undoes in one step.
 
 Options: `tabstop shiftwidth autoindent expandtab ignorecase smartcase wrapscan magic
 number list wrap showmode ruler scrolloff hlsearch fixeol report undolevels timeoutlen
 shell readonly textwidth lisp lispwords equalprg swapfile laststatus statusline syntax
-showmatch` (with vi abbreviations, `no`, `inv`, `!`, `?`, `&`, `+=`, `-=`).
+showmatch hidden cedit` (with vi abbreviations, `no`, `inv`, `!`, `?`, `&`, `+=`, `-=`).
 
 Help: `:help` opens a buffer listing every ex command, normal- and visual-mode key, text
 object, register, option (with its current value) and autocmd event. It is generated from
@@ -108,8 +108,33 @@ comments (whether or not `syntax` is on), and:
   character literals and comments.
 Without `lisp`, `( ) { }` are vi's sentence and paragraph motions.
 
-Files: UTF-8 with invalid bytes reported as `[converted]`, CRLF files kept CRLF, missing
-final newline reported as `[noeol]` (restored on write unless `nofixeol`), atomic writes
+Buffers and windows: every file opened stays loaded in the buffer list, with its cursor
+and undo history, until `:bdelete`. `:ls` lists the buffers (`%` current, `#` alternate, `a`
+shown in a window, `h` hidden, `+` modified); `:buffer N` or `:buffer name`, `:bnext` and
+`:bprevious` show one in the current window, and `:e file` goes to the file's buffer if it
+is already loaded (`:e!` rereads the current file). `:split` and `:vsplit` (`^W s`, `^W v`)
+divide the current window, optionally opening a file; `:new` and `:vnew` start an empty
+buffer. `^W w` / `^W W` cycle, `^W h j k l` move by direction, `^W t` / `^W b` go to the
+first and last window, `^W c` or `:close` closes one, `^W o` or `:only` closes the others.
+With several windows `:q`, `:x` and `ZZ` close the window and only the last one quits;
+`:qa`, `:wa`, `:wqa` and `:xa` act on every buffer. Windows showing the same buffer see each
+other's edits. Windows share their parent's space equally; there are no resize commands.
+A modified buffer may only leave its window if another window shows it or `hidden` is set;
+quitting names any buffer with unsaved changes. The `lisp` option belongs to the buffer.
+
+History window: `q:` (or `^F` typed on the `:` line, which carries over what you typed;
+the key is the `cedit` option) opens a window holding every earlier ex command, oldest
+first. It is an ordinary buffer, so any vi command edits it; Enter in normal mode closes
+the window and runs the line under the cursor, `:q` closes it without running anything.
+`q/` and `q?` (or `^F` on the search line, or `:history /`) do the same for searches.
+Edits there are not kept: only lines you run join the history.
+
+Files: UTF-8. A file is always written back byte for byte: bytes that are not valid UTF-8
+are kept, shown as `<xx>`, and written out unchanged, so editing a binary or Latin-1 file
+changes only what you edit. Such files, and files containing NULs, are reported as
+`[binary]`; they keep their carriage returns and never gain a final newline. For text, CRLF
+files are kept CRLF and a missing
+final newline is reported as `[noeol]` (restored on write unless `nofixeol`), atomic writes
 that keep file modes and write through symlinks and hard links in place, mtime check before
 overwriting.
 
@@ -223,6 +248,8 @@ evaluated in `lvi-user` and their printed value spliced in.
 | `src/files.lisp` | Encoding, CRLF, atomic writes |
 | `src/syntax.lisp` | Lisp lexer, per-buffer cache of line start states |
 | `src/editor.lisp` | Editor state, key sources (terminal, macros, mappings), change groups, undo, `U` |
+| `src/window.lisp`, `buffers.lisp` | Split windows, the buffer list, and their commands |
+| `src/history.lisp` | The history window (`q:`, `cedit`) |
 | `src/remote.lisp` | `call-in-editor` queue for other threads |
 | `src/bindings.lisp` | Keymaps, `def*` macros, command parser, `motion->region` rules |
 | `src/motions.lisp`, `textobjects.lisp`, `operators.lisp`, `commands.lisp` | Normal mode |
@@ -238,7 +265,7 @@ evaluated in `lvi-user` and their printed value spliced in.
 | `src/help.lisp` | `:help`, built from the command, key and option tables |
 | `src/terminal.lisp` | Raw mode via sb-posix, key decoding, SIGWINCH (the porting surface) |
 | `src/display.lisp` | Render to a cell grid, diff to escape sequences |
-| `t/` | fiveam suites: rope model tests, key-driven behaviour, ex, files, display, syntax and tags, help, swap, a live Swank round trip |
+| `t/` | fiveam suites: rope model tests, key-driven behaviour, ex, files, display, syntax and tags, help, windows and buffers, binary round trips, swap, a live Swank round trip |
 
 ## Differences from the design document
 

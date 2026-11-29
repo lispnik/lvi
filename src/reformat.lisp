@@ -174,10 +174,12 @@
 
 (defparameter *lisp-file-types* '("lisp" "lsp" "cl" "asd" "el" "scm" "ss" "rkt" "clj" "fnl" "jl"))
 
-(defun detect-file-type (path)
+(defun lisp-file-type-p (path)
   (let ((type (pathname-type (pathname path))))
-    (setf (option :lisp)
-          (and type (member (string-downcase type) *lisp-file-types* :test #'string=) t))))
+    (and type (member (string-downcase type) *lisp-file-types* :test #'string=) t)))
+
+(defun detect-file-type (path)
+  (setf (option :lisp) (lisp-file-type-p path)))
 
 ;;; gq: format text
 

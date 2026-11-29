@@ -27,9 +27,19 @@ A LEFT tracker stays put when text is inserted exactly at it."
    (redo-list :initform '() :accessor buffer-redo-list)
    (line-ending :initform :lf :accessor buffer-line-ending)
    (missing-eol :initform nil :accessor buffer-missing-eol)
+   (binary :initform nil :accessor buffer-binary
+           :documentation "True if the file had bytes that are not UTF-8 text; it is written back byte for byte.")
    (mtime :initform nil :accessor buffer-mtime)
-   (kind :initform :file :accessor buffer-kind :documentation ":file, :repl, :list or :help")
+   (kind :initform :file :accessor buffer-kind :documentation ":file, :repl, :list, :help or :history")
    (syntax-cache :initform nil :accessor buffer-syntax-cache)
+   (number :initform nil :accessor buffer-number
+           :documentation "Position in the editor's buffer list, once it is in it.")
+   (lisp :initform nil :accessor buffer-lisp
+         :documentation "Value of the 'lisp' option while this buffer is not current.")
+   (swap-path :initform nil :accessor buffer-swap-path)
+   (swap-root :initform nil :accessor buffer-swap-root)
+   (swap-changes :initform 0 :accessor buffer-swap-changes)
+   (seen-root :initform nil :accessor buffer-seen-root)
    (saved-cursor :initform nil :accessor buffer-saved-cursor)
    (cache-root :initform nil)
    (cache-line :initform -1)

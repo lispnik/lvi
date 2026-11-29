@@ -43,22 +43,22 @@
   "Make BUFFER, or else the file PATH, current without losing unsaved changes."
   (let ((cur (editor-buffer ed))
         (alt (editor-alternate-buffer ed)))
-    (cond ((and buffer (eq buffer cur)))
-          ((and buffer (or (eq buffer alt) (eq buffer (editor-list-buffer ed))))
-           (switch-to-buffer ed buffer))
-          ((null path) (vi-error "That buffer is no longer open"))
-          ((buffer-visits-p cur path))
-          ((and alt (file-buffer-p alt) (buffer-visits-p alt path))
-           (switch-to-buffer ed alt))
-          (t
-           ;; EDIT-FILE drops the file buffer: the current one, or the one behind a
-           ;; REPL or list buffer.
-           (let ((dropped (cond ((file-buffer-p cur) cur)
-                                ((and alt (file-buffer-p alt)) alt))))
-             (when (and dropped (buffer-modified-p dropped))
-               (vi-error "No write since last change for ~A" (buffer-display-name dropped))))
-           (unless (probe-file path) (vi-error "~A: no such file" path))
-           (edit-file ed path)))))
+    (flet ((check-leaving ()
+             (when (and (file-buffer-p cur) (not (can-abandon-p ed)))
+               (vi-error "No write since last change for ~A" (buffer-display-name cur)))))
+      (cond ((and buffer (eq buffer cur)))
+            ((and buffer (member buffer (file-buffers ed)))
+             (check-leaving)
+             (show-file-buffer ed buffer))
+            ((and buffer (or (eq buffer alt) (eq buffer (editor-list-buffer ed))))
+             (switch-to-buffer ed buffer))
+            ((null path) (vi-error "That buffer is no longer open"))
+            ((buffer-visits-p cur path))
+            (t
+             (check-leaving)
+             (unless (or (find-file-buffer ed path) (probe-file path))
+               (vi-error "~A: no such file" path))
+             (edit-file ed path))))))
 
 (defun nearest-occurrence (text string near)
   "Start of the occurrence of TEXT in STRING closest to offset NEAR, or NIL."

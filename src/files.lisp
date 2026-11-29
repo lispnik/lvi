@@ -11,13 +11,108 @@
       (read-sequence v in)
       v)))
 
+;;; Encoding
+;;;
+;;; Files are UTF-8, but any file must survive being read and written back
+;;; unchanged. A byte that is not part of a valid UTF-8 sequence becomes the
+;;; character U+DC00 + byte (U+DC80..U+DCFF, lone low surrogates, which valid
+;;; UTF-8 can never produce), and such a character is written back as that one
+;;; byte. So decoding then encoding gives back exactly the bytes read.
+
+(defconstant +raw-byte-base+ #xDC00)
+
+(declaim (inline raw-byte-char-p))
+(defun raw-byte-char-p (ch)
+  "True if CH stands for a byte that was not valid UTF-8."
+  (<= #xDC80 (char-code ch) #xDCFF))
+
+(defun decode-octets (octets)
+  "Decode OCTETS as UTF-8, keeping invalid bytes as raw-byte characters.
+Second value is true if there were any."
+  (declare (type (simple-array (unsigned-byte 8) (*)) octets)
+           (optimize speed))
+  (let* ((n (length octets))
+         (out (make-string n))
+         (i 0) (j 0) (raw nil))
+    (declare (type fixnum n i j))
+    (flet ((cont-p (k)
+             (and (< k n) (= (logand (aref octets k) #xC0) #x80)))
+           (low6 (k) (logand (aref octets k) #x3F)))
+      (declare (inline cont-p low6))
+      (loop while (< i n) do
+        (let ((b (aref octets i)))
+          (cond
+            ((< b #x80)
+             (setf (schar out j) (code-char b))
+             (incf i))
+            ((and (<= #xC2 b #xDF) (cont-p (+ i 1)))
+             (setf (schar out j) (code-char (logior (ash (logand b #x1F) 6) (low6 (+ i 1)))))
+             (incf i 2))
+            ;; No overlong forms (E0 80..9F) and no surrogates (ED A0..BF).
+            ((and (<= #xE0 b #xEF) (cont-p (+ i 1)) (cont-p (+ i 2))
+                  (let ((b1 (aref octets (+ i 1))))
+                    (and (or (/= b #xE0) (>= b1 #xA0))
+                         (or (/= b #xED) (< b1 #xA0)))))
+             (setf (schar out j)
+                   (code-char (logior (ash (logand b #x0F) 12) (ash (low6 (+ i 1)) 6) (low6 (+ i 2)))))
+             (incf i 3))
+            ;; No overlong forms (F0 80..8F) and nothing above U+10FFFF (F4 90..).
+            ((and (<= #xF0 b #xF4) (cont-p (+ i 1)) (cont-p (+ i 2)) (cont-p (+ i 3))
+                  (let ((b1 (aref octets (+ i 1))))
+                    (and (or (/= b #xF0) (>= b1 #x90))
+                         (or (/= b #xF4) (< b1 #x90)))))
+             (setf (schar out j)
+                   (code-char (logior (ash (logand b #x07) 18) (ash (low6 (+ i 1)) 12)
+                                      (ash (low6 (+ i 2)) 6) (low6 (+ i 3)))))
+             (incf i 4))
+            (t
+             (setf (schar out j) (code-char (+ +raw-byte-base+ b))
+                   raw t)
+             (incf i))))
+        (incf j)))
+    (values (if (= j n) out (subseq out 0 j)) raw)))
+
+(defun encode-string (string)
+  "Encode STRING as UTF-8, writing each raw-byte character as its byte."
+  (declare (type string string))
+  (let ((size 0))
+    (declare (type fixnum size))
+    (loop for ch across string
+          do (let ((code (char-code ch)))
+               (incf size (cond ((< code #x80) 1)
+                                ((<= #xDC80 code #xDCFF) 1)
+                                ((< code #x800) 2)
+                                ((< code #x10000) 3)
+                                (t 4)))))
+    (let ((out (make-array size :element-type '(unsigned-byte 8)))
+          (j 0))
+      (declare (type fixnum j))
+      (flet ((put (byte) (setf (aref out j) byte) (incf j)))
+        (loop for ch across string
+              do (let ((code (char-code ch)))
+                   (cond ((< code #x80) (put code))
+                         ((<= #xDC80 code #xDCFF) (put (- code +raw-byte-base+)))
+                         ((< code #x800)
+                          (put (logior #xC0 (ash code -6)))
+                          (put (logior #x80 (logand code #x3F))))
+                         ((< code #x10000)
+                          (put (logior #xE0 (ash code -12)))
+                          (put (logior #x80 (logand (ash code -6) #x3F)))
+                          (put (logior #x80 (logand code #x3F))))
+                         (t
+                          (put (logior #xF0 (ash code -18)))
+                          (put (logior #x80 (logand (ash code -12) #x3F)))
+                          (put (logior #x80 (logand (ash code -6) #x3F)))
+                          (put (logior #x80 (logand code #x3F))))))))
+      out)))
+
 (defun decode-text (octets)
-  "UTF-8 decode, replacing invalid sequences. Second value is true if any were replaced."
-  (let ((s (sb-ext:octets-to-string octets :external-format '(:utf-8 :replacement #\Replacement_Character))))
-    (values s (and (find #\Replacement_Character s)
-                   (not (search (sb-ext:string-to-octets (string #\Replacement_Character)
-                                                         :external-format :utf-8)
-                                octets))))))
+  "UTF-8 decode. Second value is true if OCTETS held bytes that are not valid UTF-8."
+  (decode-octets (coerce octets '(simple-array (unsigned-byte 8) (*)))))
+
+(defun binary-text-p (string raw)
+  "True if STRING, decoded with RAW bytes or not, is not a text file: it has raw bytes or NULs."
+  (or raw (and (find (code-char 0) string) t)))
 
 (defun crlf-file-p (string)
   "True if every newline in STRING is preceded by a carriage return."
@@ -27,9 +122,10 @@
                      count (and (char= (char string i) #\Newline)
                                 (char= (char string (1- i)) #\Return)))))))
 
-(defun file-text-to-buffer-text (string)
-  "Returns buffer text, line ending, and whether the final newline was missing."
-  (let* ((crlf (crlf-file-p string))
+(defun file-text-to-buffer-text (string &optional binary)
+  "Returns buffer text, line ending, and whether the final newline was missing.
+A BINARY file keeps its carriage returns."
+  (let* ((crlf (and (not binary) (crlf-file-p string)))
          (s (if crlf
                 ;; Strip only the CRs that precede newlines.
                 (with-output-to-string (out)
@@ -53,9 +149,11 @@
   (setf (buffer-pathname b) (pathname path))
   (if (probe-file path)
       (multiple-value-bind (raw converted) (decode-text (read-file-octets path))
-        (multiple-value-bind (text ending missing) (file-text-to-buffer-text raw)
+        (multiple-value-bind (text ending missing)
+            (file-text-to-buffer-text raw (binary-text-p raw converted))
           (set-buffer-string b text)
-          (setf (buffer-line-ending b) ending
+          (setf (buffer-binary b) (binary-text-p raw converted)
+                (buffer-line-ending b) ending
                 (buffer-missing-eol b) missing
                 (buffer-mtime b) (file-mtime path))
           (values (if (zerop (length raw)) 0 (line-count b)) (length raw) converted)))
@@ -72,7 +170,8 @@
                    body))
          (empty (and whole (= (line-count b) 1) (zerop (buffer-length b)))))
     (cond (empty "")
-          ((and whole (buffer-missing-eol b) (not (option :fixeol))) body)
+          ;; A binary file never gains a final newline it did not have.
+          ((and whole (buffer-missing-eol b) (or (buffer-binary b) (not (option :fixeol)))) body)
           (t (concatenate 'string body sep)))))
 
 (defun write-octets-atomically (path octets)
@@ -104,7 +203,7 @@
 (defun write-buffer-lines (b path l1 l2 &key append whole)
   "Write lines L1..L2 of B to PATH. Returns (values lines bytes)."
   (let* ((text (lines-file-text b l1 l2 :whole whole))
-         (octets (sb-ext:string-to-octets text :external-format :utf-8)))
+         (octets (encode-string text)))
     (if append
         (with-open-file (out path :direction :output :element-type '(unsigned-byte 8)
                                   :if-exists :append :if-does-not-exist :create)

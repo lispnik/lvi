@@ -111,8 +111,11 @@
 
 (defun search-motion (ed line col count dir prompt)
   "The / and ? commands: read a pattern, search, honor an offset."
-  (let* ((input (read-cmdline ed prompt))
-         (delim (char prompt 0)))
+  (search-input ed (read-cmdline ed prompt) (char prompt 0) dir line col count))
+
+(defun search-input (ed input delim dir line col count)
+  "Search for INPUT, a pattern with an optional offset as typed after DELIM."
+  (progn
     (multiple-value-bind (pat offset) (split-search-offset input delim)
       (let ((pat (unescape-delimiter pat delim)))
         (when (string= pat "")

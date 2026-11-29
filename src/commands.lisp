@@ -161,7 +161,11 @@
               (if (and (upper-case-p name) old)
                   (make-reg (concatenate 'string (reg-text old) text))
                   (make-reg text))))
-      (let ((name (check-register (next-char ed))))
+      (let* ((ch (next-char ed))
+             (name (if (find ch ":/?")
+                       ;; q: q/ q? open the history window instead.
+                       (return-from record-macro (open-history-window ed ch))
+                       (check-register ch))))
         (unless (or (alphanumericp name) (eql name #\")) (vi-error))
         (setf (editor-recording ed) name
               (fill-pointer (editor-record-buffer ed)) 0)

@@ -17,6 +17,8 @@
   "If non-NIL, a function of the editor returning the status line text.")
 
 (defun statusline-visible-p (ed)
+  ;; With several windows each has a status line.
+  (when (editor-layout ed) (return-from statusline-visible-p t))
   (case (option :laststatus)
     (0 nil)
     (1 (and (editor-repl ed) t))

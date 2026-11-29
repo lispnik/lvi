@@ -11,6 +11,11 @@
       (setf (gethash kind (editor-history ed))
             (subseq (cons line h) 0 (min 100 (1+ (length h))))))))
 
+(defun cedit-key-p (k)
+  "True if K is the key the 'cedit' option names."
+  (let ((keys (ignore-errors (parse-key-notation (option :cedit)))))
+    (and keys (null (rest keys)) (eql k (first keys)))))
+
 (defun read-cmdline (ed prompt &key (initial ""))
   "Read a line after PROMPT. ESC (or backspace on an empty line) cancels."
   (let* ((text (make-array (length initial) :element-type 'character
@@ -29,6 +34,10 @@
              (let ((k (next-key ed)))
                (cond ((key-enter-p k) (return (coerce text 'simple-string)))
                      ((eql k +esc+) (cancel-silently))
+                     ((and (cedit-key-p k) (member prompt '(":" "/" "?") :test #'string=))
+                      ;; Carry on in the history window, with what was typed so far.
+                      (open-history-window ed kind (coerce text 'simple-string))
+                      (cancel-silently))
                      ((key-backspace-p k)
                       (if (zerop (fill-pointer text))
                           (cancel-silently)

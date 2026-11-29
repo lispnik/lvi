@@ -207,8 +207,14 @@ stdin through :read-string), else :simple (eval-and-grab-output).")
   "Append TEXT to the REPL transcript, keeping a cursor at the end at the end."
   (let* ((b (repl-buffer repl))
          (here (eq b (editor-buffer ed)))
-         (at-end (and here (>= (cursor-offset ed) (buffer-length b)))))
+         (at-end (and here (>= (cursor-offset ed) (buffer-length b))))
+         (old-last (last-line b)))
     (buffer-replace b (buffer-length b) (buffer-length b) text)
+    ;; Other windows showing the transcript follow it if they were at its end.
+    (dolist (w (other-windows ed))
+      (when (and (eq (win-buffer w) b) (>= (win-line w) old-last))
+        (multiple-value-bind (l c) (offset-pos b (buffer-length b))
+          (setf (win-line w) l (win-col w) c))))
     (when at-end
       (multiple-value-bind (l c) (offset-pos b (buffer-length b))
         (setf (cursor-line ed) l (cursor-col ed) c)))))
@@ -442,6 +448,7 @@ stdin through :read-string), else :simple (eval-and-grab-output).")
 (defun switch-to-buffer (ed b)
   (let ((old (editor-buffer ed)))
     (unless (eq old b)
+      (when (eq (buffer-kind old) :file) (register-buffer ed old))
       (setf (buffer-saved-cursor old) (list (cursor-line ed) (cursor-col ed) (window-top ed))
             (editor-alternate-buffer ed) old
             (editor-buffer ed) b
@@ -464,7 +471,8 @@ stdin through :read-string), else :simple (eval-and-grab-output).")
   (let* ((conn (swank-connect host port))
          (b (or (and (current-repl ed) (repl-buffer (current-repl ed)))
                 (let ((nb (make-buffer)))
-                  (setf (buffer-kind nb) :repl)
+                  (setf (buffer-kind nb) :repl
+                        (buffer-lisp nb) t)
                   nb)))
          (repl (make-instance 'repl :connection conn :buffer b)))
     (when (current-repl ed) (swank-close (repl-connection (current-repl ed))))

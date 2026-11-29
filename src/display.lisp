@@ -10,10 +10,13 @@
 
 ;;; Attributes: 0 normal, 1 visual, 2 search match, 3 error, 4 filler (~ @), 5 line number,
 ;;; 6 status line, then syntax (see syntax.lisp): 7 comment, 8 string, 9 keyword,
-;;; 10 special form, 11 defined name, 12 matching bracket
+;;; 10 special form, 11 defined name, 12 matching bracket; 13 the status line of a
+;;; window that is not current, and the bar between side-by-side windows
+(defconstant +attr-inactive-status+ 13)
+
 (defparameter *attr-sgr*
   (vector "0" "0;7" "0;30;43" "0;97;41" "0;34" "0;33" "0;1;7"
-          "0;36" "0;32" "0;35" "0;1" "0;1;34" "0;30;46")
+          "0;36" "0;32" "0;35" "0;1" "0;1;34" "0;30;46" "0;7")
   "SGR parameters for each display attribute.")
 
 (defun repl-line-attrs (ed line string)
@@ -104,6 +107,9 @@ when the match is in the window."
                (make-list (let ((ts (option :tabstop))) (- ts (mod vcol ts))) :initial-element #\Space)))
           ((or (< code 32) (= code 127)) (list #\^ (code-char (logxor code 64))))
           ((<= #x80 code #x9f) (coerce (format nil "<~(~2,'0x~)>" code) 'list))
+          ;; A byte that was not valid UTF-8 (see files.lisp).
+          ((<= #xDC80 code #xDCFF) (coerce (format nil "<~(~2,'0x~)>" (- code #xDC00)) 'list))
+          ((<= #xD800 code #xDFFF) (list #\?))
           (t (case (char-width ch vcol)
                (0 :combining)
                (2 (list ch nil))
@@ -276,6 +282,42 @@ each character starts. Returns (values cells attrs starts)."
 
 (defun render (ed)
   "Render the editor. Returns (values grid cursor-row cursor-col)."
+  (if (editor-layout ed)
+      (render-windows ed)
+      (render-view ed)))
+
+(defun render-windows (ed)
+  "Render every window into one grid, then the message line."
+  (layout-windows ed)
+  (let* ((rows (editor-screen-rows ed))
+         (cols (editor-screen-cols ed))
+         (g (make-grid rows cols))
+         (current (editor-current-win ed))
+         (cur-r 0) (cur-c 0))
+    (dolist (w (editor-windows ed))
+      (call-with-win
+       ed w
+       (lambda ()
+         (multiple-value-bind (vg r c) (render-view ed :message nil :current (eq w current))
+           (dotimes (rr (win-h w))
+             (dotimes (cc (win-w w))
+               (let ((i (+ (* rr (grid-cols vg)) cc)))
+                 (grid-put g (+ (win-y w) rr) (+ (win-x w) cc)
+                           (svref (grid-cells vg) i) (aref (grid-attrs vg) i)))))
+           (when (eq w current)
+             (setf cur-r (+ (win-y w) r) cur-c (+ (win-x w) c))))))
+      ;; The column right of a window that has a neighbour there.
+      (let ((sep (+ (win-x w) (win-w w))))
+        (when (< sep cols)
+          (dotimes (rr (win-h w))
+            (grid-put g (+ (win-y w) rr) sep #\| +attr-inactive-status+)))))
+    (multiple-value-bind (cr cc) (render-status ed g)
+      (when cr (setf cur-r cr cur-c cc)))
+    (values g cur-r cur-c)))
+
+(defun render-view (ed &key (message t) (current t))
+  "Render the current window: its text and status line, and with MESSAGE the
+message line below. Returns (values grid cursor-row cursor-col)."
   (scroll-to-cursor ed)
   (let* ((rows (editor-rows ed))
          (cols (editor-cols ed))
@@ -287,7 +329,7 @@ each character starts. Returns (values cells attrs starts)."
          (wrap (option :wrap))
          (r 0) (line (window-top ed))
          (cur-r 0) (cur-c nw)
-         (*bracket-match* (cursor-bracket-match ed)))
+         (*bracket-match* (and current (cursor-bracket-match ed))))
     (loop while (and (< r text-rows) (<= line (last-line b))) do
       (multiple-value-bind (cells attrs starts) (layout-line ed (line-text b line) line width)
         (let* ((n (fill-pointer cells))
@@ -324,9 +366,10 @@ each character starts. Returns (values cells attrs starts)."
     (when (statusline-visible-p ed)
       (loop for ch across (statusline-text ed cols)
             for c from 0
-            do (grid-put g text-rows c ch 6)))
-    (multiple-value-bind (cr cc) (render-status ed g)
-      (when cr (setf cur-r cr cur-c cc)))
+            do (grid-put g text-rows c ch (if current 6 +attr-inactive-status+))))
+    (when message
+      (multiple-value-bind (cr cc) (render-status ed g)
+        (when cr (setf cur-r cr cur-c cc))))
     (values g cur-r cur-c)))
 
 ;;; Emitting
@@ -412,8 +455,7 @@ each character starts. Returns (values cells attrs starts)."
       (when (editor-redraw-full ed)
         (setf (terminal-grid term) nil
               (editor-redraw-full ed) nil))
-      (setf (editor-rows ed) (terminal-rows term)
-            (editor-cols ed) (terminal-cols term))
+      (set-screen-size ed (terminal-rows term) (terminal-cols term))
       (multiple-value-bind (g r c) (render ed)
         (emit-diff term (terminal-grid term) g r c)
         (setf (terminal-grid term) g)))))

@@ -44,6 +44,8 @@
                (let ((ts (option :tabstop))) (- ts (mod vcol ts)))))
           ((or (< code 32) (= code 127)) 2)
           ((<= #x80 code #x9f) 4)
+          ((<= #xDC80 code #xDCFF) 4)   ; a raw byte, shown as <xx>
+          ((<= #xD800 code #xDFFF) 1)
           ((< code #x300) 1)
           ((/= 0 (sb-unicode:combining-class ch)) 0)
           ((member (sb-unicode:east-asian-width ch) '(:w :f)) 2)

@@ -7,6 +7,7 @@
 
 (defun quit-editor (ed)
   (run-hooks ed :editor-quit)
+  (dolist (b (file-buffers ed)) (remove-buffer-swap b))
   (remove-swap ed)
   (let ((repl (editor-repl ed)))
     (when repl (swank-close (repl-connection repl))))
@@ -92,8 +93,40 @@
 
 ;;; Files and quitting
 
+(defun check-can-abandon (ed inv)
+  "Refuse to take a modified buffer out of its window, unless it stays visible or 'hidden' is set."
+  (unless (or (exinv-bang inv) (can-abandon-p ed))
+    (ex-error "No write since last change (add ! to override)")))
+
+(defun call-with-buffer (ed b fn)
+  "Call FN with B as the current buffer, then put everything back."
+  (let ((cur (editor-buffer ed)))
+    (if (eq cur b)
+        (funcall fn)
+        (let ((l (cursor-line ed)) (c (cursor-col ed)) (top (window-top ed)) (left (window-leftcol ed)))
+          (unwind-protect
+               (progn (setf (editor-buffer ed) b (cursor-line ed) 0 (cursor-col ed) 0)
+                      (funcall fn))
+            (setf (editor-buffer ed) cur (cursor-line ed) l (cursor-col ed) c
+                  (window-top ed) top (window-leftcol ed) left))))))
+
+(defun write-all-buffers (ed)
+  "Write every modified file buffer."
+  (dolist (b (file-buffers ed))
+    (when (buffer-modified-p b)
+      (unless (buffer-pathname b) (ex-error "No file name for buffer ~D" (buffer-number b)))
+      (call-with-buffer ed b (lambda () (execute-ex-line ed "w" :record nil))))))
+
+(defun leave-window-or-quit (ed inv)
+  "What :q does once the current buffer is dealt with: close the window, or quit from the last one."
+  (if (rest (editor-windows ed))
+      (close-window ed)
+      (progn (check-other-buffers ed inv)
+             (quit-editor ed))))
+
 (defun check-unmodified (ed inv)
-  (when (and (buffer-modified-p (editor-buffer ed)) (not (exinv-bang inv)))
+  (when (and (buffer-modified-p (editor-buffer ed)) (file-buffer-p (editor-buffer ed))
+             (not (exinv-bang inv)))
     (ex-error "No write since last change (add ! to override)")))
 
 (defun write-command (ed inv &key quit-after)
@@ -153,20 +186,21 @@
   (execute-ex-line ed (if (exinv-bang inv) "q!" "q") :record nil))
 
 (defex "wall" (:abbrev "wa" :range :none) (ed inv)
-  (when (buffer-modified-p (editor-buffer ed))
-    (execute-ex-line ed "w" :record nil)))
+  (write-all-buffers ed))
 
 (defex "wqall" (:abbrev "wqa" :range :none :bang t) (ed inv)
-  (execute-ex-line ed "w" :record nil)
+  (when (or (buffer-modified-p (editor-buffer ed)) (buffer-pathname (editor-buffer ed)))
+    (execute-ex-line ed "w" :record nil))
+  (write-all-buffers ed)
   (quit-editor ed))
 
 (defex "xit" (:abbrev "x" :bang t :default :all) (ed inv)
   (when (or (buffer-modified-p (editor-buffer ed)) (plusp (length (exinv-args inv))))
     (write-command ed inv))
-  (quit-editor ed))
+  (leave-window-or-quit ed inv))
 
 (defex "xall" (:abbrev "xa" :range :none :bang t) (ed inv)
-  (when (buffer-modified-p (editor-buffer ed)) (execute-ex-line ed "w" :record nil))
+  (write-all-buffers ed)
   (quit-editor ed))
 
 (defun check-other-buffers (ed inv)
@@ -175,6 +209,10 @@
       (ex-error "No write since last change for ~A (add ! to override)" (buffer-display-name other)))))
 
 (defex "quit" (:abbrev "q" :range :none :bang t) (ed inv)
+  (when (rest (editor-windows ed))
+    ;; Not the last window: closing it loses nothing if the buffer may be hidden.
+    (check-can-abandon ed inv)
+    (return-from ex (close-window ed)))
   (check-unmodified ed inv)
   (check-other-buffers ed inv)
   (let ((more (- (length (editor-files ed)) (editor-file-index ed) 1)))
@@ -189,36 +227,36 @@
   (quit-editor ed))
 
 (defun other-modified-buffer (ed)
-  (let ((alt (editor-alternate-buffer ed)))
-    (and alt (not (eq alt (editor-buffer ed))) (buffer-modified-p alt) alt)))
+  "A modified buffer other than the current one, if any."
+  (let ((cur (editor-buffer ed))
+        (alt (editor-alternate-buffer ed)))
+    (or (find-if (lambda (b) (and (not (eq b cur)) (buffer-modified-p b))) (file-buffers ed))
+        (and alt (not (eq alt cur)) (file-buffer-p alt) (buffer-modified-p alt) alt))))
 
 (defex "edit" (:abbrev "e" :range :none :bang t) (ed inv)
   (when (and (string= (trim-blanks (exinv-args inv)) "#") (editor-alternate-buffer ed))
-    (unless (or (exinv-bang inv) (not (buffer-modified-p (editor-buffer ed)))
-                (not (eq (buffer-kind (editor-alternate-buffer ed)) :file)))
-      (ex-error "No write since last change (add ! to override)"))
-    (return-from ex (switch-to-buffer ed (editor-alternate-buffer ed))))
+    (unless (eq (buffer-kind (editor-alternate-buffer ed)) :file)
+      (return-from ex (switch-to-buffer ed (editor-alternate-buffer ed))))
+    (check-can-abandon ed inv)
+    (return-from ex (show-file-buffer ed (editor-alternate-buffer ed))))
   (when (not (eq (buffer-kind (editor-buffer ed)) :file))
-    ;; Leaving the REPL (or a list) for a file: keep the REPL as the alternate buffer.
+    ;; Leaving the REPL, help or a list for a file: its buffer is in the buffer list or is loaded.
     (let ((name (file-arg ed (exinv-args inv))))
       (unless name (ex-error "No file name"))
-      (let ((file-buffer (editor-alternate-buffer ed)))
-        (when (and file-buffer (buffer-pathname file-buffer)
-                   (string= name (namestring (buffer-pathname file-buffer))))
-          (return-from ex (switch-to-buffer ed file-buffer)))
-        (when (and file-buffer (buffer-modified-p file-buffer) (not (exinv-bang inv)))
-          (ex-error "No write since last change for ~A (add ! to override)" (buffer-display-name file-buffer))))
       (return-from ex (edit-file ed name))))
   (let ((name (file-arg ed (exinv-args inv)))
         (b (editor-buffer ed)))
     (cond ((and name (buffer-pathname b) (string= name (namestring (buffer-pathname b))) (not (exinv-bang inv))
                 (not (buffer-modified-p b)))
            (file-info-message ed))
-          (t
+          ((or (null name) (buffer-visits-p b name))
+           ;; Reloading this buffer's file throws its changes away.
            (check-unmodified ed inv)
-           (let ((path (or name (and (buffer-pathname b) (namestring (buffer-pathname b)))
-                           (ex-error "No file name"))))
-             (edit-file ed path))))))
+           (edit-file ed (or name (and (buffer-pathname b) (namestring (buffer-pathname b)))
+                             (ex-error "No file name"))))
+          (t
+           (check-can-abandon ed inv)
+           (edit-file ed name :discard (exinv-bang inv))))))
 
 (defex "file" (:abbrev "f" :range :none) (ed inv)
   (let ((name (file-arg ed (exinv-args inv))))
@@ -229,16 +267,16 @@
     (file-info-message ed)))
 
 (defun goto-file-index (ed inv index)
-  (check-unmodified ed inv)
+  (check-can-abandon ed inv)
   (let ((files (editor-files ed)))
     (unless (< -1 index (length files)) (ex-error "No more files"))
     (setf (editor-file-index ed) index)
-    (edit-file ed (nth index files))))
+    (edit-file ed (nth index files) :discard (exinv-bang inv))))
 
 (defex "next" (:abbrev "n" :range :none :bang t) (ed inv)
   (let ((args (trim-blanks (exinv-args inv))))
     (if (plusp (length args))
-        (progn (check-unmodified ed inv)
+        (progn (check-can-abandon ed inv)
                (setf (editor-files ed) (split-sequence-blanks args))
                (goto-file-index ed inv 0))
         (goto-file-index ed inv (1+ (editor-file-index ed))))))
@@ -860,9 +898,8 @@ it with a single edit; marks on the range are put back on their lines."
 (defex "recover" (:abbrev "rec" :range :none :bang t) (ed inv)
   (let ((name (file-arg ed (exinv-args inv))))
     (when name
-      (unless (or (exinv-bang inv) (not (buffer-modified-p (editor-buffer ed))))
-        (ex-error "No write since last change (add ! to override)"))
-      (edit-file ed name))
+      (check-can-abandon ed inv)
+      (edit-file ed name :discard (exinv-bang inv)))
     (recover-buffer ed)))
 
 (defex "preserve" (:abbrev "pre" :range :none) (ed inv)

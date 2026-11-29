@@ -91,7 +91,7 @@
           (editor-clipboard-fn ed)
           (lambda (text)
             (term-write term (format nil "~C]52;c;~A~C" #\Esc
-                                     (base64-encode (sb-ext:string-to-octets text :external-format :utf-8))
+                                     (base64-encode (encode-string text))
                                      (code-char 7)))
             (term-flush term))
           (editor-shell-fn ed)
@@ -171,8 +171,7 @@ threads (Swank workers, compiler notes) never lands on the terminal."
       (terminal-start term)
       (unwind-protect
            (progn
-             (setf (editor-rows ed) (terminal-rows term)
-                   (editor-cols ed) (terminal-cols term))
+             (set-screen-size ed (terminal-rows term) (terminal-cols term))
              (load-init-files ed (getf options :init))
              (when (getf options :readonly) (setf (option :readonly) t))
              (let ((files (getf options :files)))

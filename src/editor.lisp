@@ -59,10 +59,14 @@
    (u-text :initform nil :accessor editor-u-text
            :documentation "Text of the line U restores; the line is tracked by mark #\\Nul.")
    (abbrevs :initform (make-hash-table :test 'equal) :reader editor-abbrevs)
-   (swap-path :initform nil :accessor editor-swap-path)
-   (swap-root :initform nil :accessor editor-swap-root)
-   (swap-changes :initform 0 :accessor editor-swap-changes)
-   (seen-root :initform nil :accessor editor-seen-root)
+   (buffers :initform '() :accessor editor-buffers
+            :documentation "File buffers, in buffer number order. See FILE-BUFFERS.")
+   (buffer-counter :initform 0 :accessor editor-buffer-counter)
+   (layout :initform nil :accessor editor-layout
+           :documentation "Tree of windows (see window.lisp), or NIL while there is only one.")
+   (current-win :initform nil :accessor editor-current-win)
+   (screen-rows :initform nil :accessor editor-screen-rows)
+   (screen-cols :initform nil :accessor editor-screen-cols)
    (alternate-buffer :initform nil :accessor editor-alternate-buffer)
    (repl :initform nil :accessor editor-repl)
    (tag-stack :initform '() :accessor editor-tag-stack
@@ -71,7 +75,36 @@
             :documentation "Locations found by the last ^], :tag or :xref.")
    (match-index :initform 0 :accessor editor-match-index)
    (match-title :initform "" :accessor editor-match-title)
-   (list-buffer :initform nil :accessor editor-list-buffer)))
+   (list-buffer :initform nil :accessor editor-list-buffer)
+   (history-kind :initform #\: :accessor editor-history-kind
+                 :documentation "Which history the history window shows: #\\: #\\/ or #\\?.")
+   (history-origin :initform nil :accessor editor-history-origin
+                   :documentation "The window the history window was opened from.")))
+
+;;; The current buffer
+;;;
+;;; ROWS and COLS are the size of the current window plus the message line, so
+;;; with one window they are the size of the screen. The 'lisp' option belongs
+;;; to the buffer: it is saved and restored as the current buffer changes.
+
+(defmethod (setf editor-buffer) :around (new (ed editor))
+  (let ((old (slot-value ed 'buffer)))
+    (unless (eq old new)
+      (setf (buffer-lisp old) (option :lisp))
+      (call-next-method)
+      (setf (option :lisp) (and (buffer-lisp new) t))))
+  new)
+
+;;; Swap file state lives in the buffer; these read the current buffer's.
+
+(defun editor-swap-path (ed) (buffer-swap-path (editor-buffer ed)))
+(defun (setf editor-swap-path) (v ed) (setf (buffer-swap-path (editor-buffer ed)) v))
+(defun editor-swap-root (ed) (buffer-swap-root (editor-buffer ed)))
+(defun (setf editor-swap-root) (v ed) (setf (buffer-swap-root (editor-buffer ed)) v))
+(defun editor-swap-changes (ed) (buffer-swap-changes (editor-buffer ed)))
+(defun (setf editor-swap-changes) (v ed) (setf (buffer-swap-changes (editor-buffer ed)) v))
+(defun editor-seen-root (ed) (buffer-seen-root (editor-buffer ed)))
+(defun (setf editor-seen-root) (v ed) (setf (buffer-seen-root (editor-buffer ed)) v))
 
 ;;; Cursor
 
@@ -315,6 +348,7 @@ forever once empty, so a :normal argument can never read the terminal."
   (cond ((buffer-pathname b) (namestring (buffer-pathname b)))
         ((eq (buffer-kind b) :list) "[Locations]")
         ((eq (buffer-kind b) :help) "[Help]")
+        ((eq (buffer-kind b) :history) "[History]")
         (t "[No Name]")))
 
 (defun file-info-message (ed)
@@ -324,29 +358,100 @@ forever once empty, so a :normal argument can never read the terminal."
                  (buffer-display-name b) (buffer-modified-p b) n
                  (floor (* 100 (1+ (cursor-line ed))) n))))
 
-(defun edit-file (ed path)
-  "Make PATH the current buffer."
-  (let* ((b (make-buffer))
-         (old-buffer (editor-buffer ed))
-         (old (buffer-pathname old-buffer)))
-    (multiple-value-bind (lines chars converted)
-        (handler-case (load-file-into-buffer b path)
-          (error (e) (vi-error "~A: ~A" path e)))
-      (when old (setf (editor-alternate-file ed) old))
-      (when (eq (buffer-kind old-buffer) :file) (remove-swap ed))
-      (setf (editor-alternate-buffer ed) (and (eq (buffer-kind old-buffer) :repl) old-buffer))
-      (detect-file-type path)
-      (setf (editor-buffer ed) b
-            (window-top ed) 0
-            (window-leftcol ed) 0
-            (editor-redraw-full ed) t)
-      (set-cursor ed 0 0)
-      (goto-line-first-nonblank ed 0)
-      (if lines
-          (set-message ed "\"~A\"~:[~; [converted]~]~:[~; [CRLF]~]~:[~; [noeol]~] ~D line~:P, ~D character~:P"
-                       path converted (eq (buffer-line-ending b) :crlf)
-                       (buffer-missing-eol b) lines chars)
-          (set-message ed "\"~A\" [New File]" path))
-      (check-swap-on-open ed)
-      (run-hooks ed :buf-read-post)
-      (run-hooks ed :buf-enter))))
+;;; The buffer list
+
+(defun register-buffer (ed b)
+  "Put file buffer B in the buffer list."
+  (unless (member b (editor-buffers ed))
+    (setf (buffer-number b) (incf (editor-buffer-counter ed))
+          (editor-buffers ed) (append (editor-buffers ed) (list b))))
+  b)
+
+(defun file-buffers (ed)
+  "Every file buffer, in number order."
+  (let ((b (editor-buffer ed)))
+    (when (eq (buffer-kind b) :file) (register-buffer ed b)))
+  (editor-buffers ed))
+
+(defun unregister-buffer (ed b)
+  (setf (editor-buffers ed) (remove b (editor-buffers ed))))
+
+(defun find-file-buffer (ed path)
+  "The buffer visiting PATH, if there is one."
+  (find-if (lambda (b) (buffer-visits-p b path)) (file-buffers ed)))
+
+(defun can-abandon-p (ed)
+  "True if the current buffer may leave its window: nothing would be lost or hidden against the user's wishes."
+  (let ((b (editor-buffer ed)))
+    (or (not (buffer-modified-p b))
+        (not (eq (buffer-kind b) :file))
+        (option :hidden)
+        (buffer-in-other-window-p ed b))))
+
+(defun show-file-buffer (ed b)
+  "Show file buffer B, which is already loaded, in the current window."
+  (let ((old (editor-buffer ed)))
+    (unless (eq old b)
+      (when (buffer-pathname old) (setf (editor-alternate-file ed) (buffer-pathname old)))
+      (when (eq (buffer-kind old) :file) (ignore-errors (swap-idle ed)))
+      (switch-to-buffer ed b)
+      (unless (eq (buffer-kind old) :file) (setf (editor-alternate-buffer ed) old)))
+    (file-info-message ed)))
+
+(defun edit-file (ed path &key discard)
+  "Make the buffer for PATH current, loading the file if no buffer has it yet.
+Editing the current buffer's own file loads it afresh. With DISCARD, unsaved
+changes in the buffer left behind are thrown away."
+  (let* ((old-buffer (editor-buffer ed))
+         (old (buffer-pathname old-buffer))
+         (old-file-p (eq (buffer-kind old-buffer) :file))
+         (existing (find-file-buffer ed path)))
+    (when (and existing (not (eq existing old-buffer)))
+      (when (and discard old-file-p (buffer-modified-p old-buffer)
+                 (not (buffer-in-other-window-p ed old-buffer)))
+        (remove-buffer-swap old-buffer)
+        (unregister-buffer ed old-buffer))
+      (return-from edit-file (show-file-buffer ed existing)))
+    (let ((b (make-buffer)))
+      (multiple-value-bind (lines chars converted)
+          (handler-case (load-file-into-buffer b path)
+            (error (e) (vi-error "~A: ~A" path e)))
+        (when old (setf (editor-alternate-file ed) old))
+        (cond
+          (existing
+           ;; Reloading: the new buffer takes the old one's place everywhere.
+           (remove-buffer-swap old-buffer)
+           (setf (buffer-number b) (buffer-number old-buffer)
+                 (editor-buffers ed) (substitute b old-buffer (editor-buffers ed)))
+           (replace-buffer-in-windows ed old-buffer b))
+          (old-file-p
+           (register-buffer ed old-buffer)
+           (let ((shown (buffer-in-other-window-p ed old-buffer)))
+             (cond ((and (buffer-modified-p old-buffer) (not discard)))
+                   ((buffer-modified-p old-buffer)
+                    (unless shown
+                      (remove-buffer-swap old-buffer)
+                      (unregister-buffer ed old-buffer)))
+                   (t
+                    (remove-buffer-swap old-buffer)
+                    ;; An untouched unnamed buffer is not worth keeping.
+                    (unless (or old shown) (unregister-buffer ed old-buffer)))))
+           (setf (buffer-saved-cursor old-buffer)
+                 (list (cursor-line ed) (cursor-col ed) (window-top ed)))))
+        (register-buffer ed b)
+        (setf (editor-alternate-buffer ed) (and (not old-file-p) old-buffer))
+        (setf (buffer-lisp b) (lisp-file-type-p path))
+        (setf (editor-buffer ed) b
+              (window-top ed) 0
+              (window-leftcol ed) 0
+              (editor-redraw-full ed) t)
+        (set-cursor ed 0 0)
+        (goto-line-first-nonblank ed 0)
+        (if lines
+            (set-message ed "\"~A\"~:[~; [binary]~]~:[~; [CRLF]~]~:[~; [noeol]~] ~D line~:P, ~D character~:P"
+                         path (or converted (buffer-binary b)) (eq (buffer-line-ending b) :crlf)
+                         (buffer-missing-eol b) lines chars)
+            (set-message ed "\"~A\" [New File]" path))
+        (check-swap-on-open ed)
+        (run-hooks ed :buf-read-post)
+        (run-hooks ed :buf-enter)))))
