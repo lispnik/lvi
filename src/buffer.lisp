@@ -31,7 +31,7 @@ A LEFT tracker stays put when text is inserted exactly at it."
            :documentation "True if the file had bytes that are not UTF-8 text; it is written back byte for byte.")
    (mtime :initform nil :accessor buffer-mtime)
    (hex :initform nil :accessor buffer-hex
-        :documentation "True in byte mode: each character is one byte of the file (see hex.lisp).")
+        :documentation "True in byte mode: each character is one byte of the file (see byteview.lisp).")
    (hex-pane :initform :hex :accessor buffer-hex-pane :documentation ":hex or :text, where the cursor is.")
    (hex-nibble :initform 0 :accessor buffer-hex-nibble :documentation "1 while the second digit of a byte is awaited.")
    (hex-state :initform nil :accessor buffer-hex-state :documentation ":insert or :replace while bytes are typed.")
@@ -39,14 +39,14 @@ A LEFT tracker stays put when text is inserted exactly at it."
    (hex-origin :initform 0 :accessor buffer-hex-origin :documentation "An offset that starts a row.")
    (hex-peer :initform nil :accessor buffer-hex-peer :documentation "The buffer this one is compared with.")
    (hex-diff :initform nil :accessor buffer-hex-diff
-             :documentation "The comparison (hexdiff.lisp) this buffer and its peer are in.")
+             :documentation "The comparison (hex/diff.lisp) this buffer and its peer are in.")
    (hex-bookmarks :initform '() :accessor buffer-hex-bookmarks :documentation "((name . tracker) ...)")
    (hex-search :initform nil :accessor buffer-hex-search :documentation "(pattern . forward) of the last search.")
    (hex-change-cache :initform nil :accessor buffer-hex-change-cache)
    (hex-highlight :initform nil :accessor buffer-hex-highlight
                   :documentation "(start . end) of bytes marked for a result being looked at.")
    (view-memo :initform (make-hash-table :test 'eq) :reader buffer-view-memo
-              :documentation "Ropes already turned into the other view (see hex.lisp).")
+              :documentation "Ropes already turned into the other view (see byteview.lisp).")
    (no-spill :initform nil :accessor buffer-no-spill
              :documentation "True once moving text to a scratch file has failed.")
    (sources :initform '() :accessor buffer-sources

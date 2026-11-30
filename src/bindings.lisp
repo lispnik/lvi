@@ -309,7 +309,7 @@ when the keys repeat SELF-KEYS (dd, cc, g~~)."
 
 (defun execute-next-command (ed)
   (if (buffer-hex (editor-buffer ed))
-      ;; A hex view has its own commands (hex.lisp).
+      ;; A hex view has its own commands (hex/keys.lisp).
       (hex-execute-next ed)
       (let ((cmd (read-normal-command ed)))
         (when cmd (execute-cmd ed cmd))

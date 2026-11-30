@@ -191,7 +191,7 @@ files, split windows and large-file loading all work, and a file is written back
   `:struct auto`, or `:struct` alone the first time, recognises ELF, Mach-O, PNG, ZIP and
   gzip files and reads their headers in the file's own byte order: section and program
   headers, load commands, PNG chunks, and a ZIP's directory followed to each file's header.
-  The templates are ordinary ones (`:structdef` lists them) in `src/hexformats.lisp`; a
+  The templates are ordinary ones (`:structdef` lists them) in `src/hex/formats.lisp`; a
   line `magic NAME 89504e47` in a template file adds a format of your own.
   In the list, `:field VALUE` gives the field on the cursor's line a new value and writes it
   to the file: a number, the name of a value, text, hex digits, or the values of an array.
@@ -359,9 +359,12 @@ evaluated in `lvi-user` and their printed value spliced in.
 | `src/editor.lisp` | Editor state, key sources (terminal, macros, mappings), change groups, undo, `U` |
 | `src/window.lisp`, `buffers.lisp` | Split windows, the buffer list, and their commands |
 | `src/history.lisp` | The history window (`q:`, `cedit`) |
-| `src/hexdata.lisp`, `hex.lisp`, `hexcmds.lisp` | The hex view: typed values and checksums, display and keys, ex commands |
-| `src/hexdiff.lisp`, `hexstruct.lisp`, `hexops.lisp` | Comparing files, `:struct` templates, operations on selected bytes |
-| `src/hexformats.lisp` | Templates for ELF, Mach-O, PNG, ZIP and gzip, and how `:struct auto` recognises them |
+| `src/byteview.lisp` | One buffer as text or as bytes: changing view, and undo across the two |
+| `src/hex/data.lisp` | Bytes as typed values; checksums |
+| `src/hex/layout.lisp`, `render.lisp`, `search.lisp`, `keys.lisp` | The hex view: rows and cursor, drawing, finding bytes, key commands |
+| `src/hex/commands.lisp`, `ops.lisp` | Its ex commands and results window; operations on selected bytes |
+| `src/hex/diff.lisp` | Comparing two files |
+| `src/hex/struct.lisp`, `formats.lisp` | `:struct` templates; those for ELF, Mach-O, PNG, ZIP and gzip, and how `:struct auto` recognises them |
 | `src/remote.lisp` | `call-in-editor` queue for other threads |
 | `src/bindings.lisp` | Keymaps, `def*` macros, command parser, `motion->region` rules |
 | `src/motions.lisp`, `textobjects.lisp`, `operators.lisp`, `commands.lisp` | Normal mode |

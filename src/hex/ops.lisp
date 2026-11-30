@@ -1,4 +1,4 @@
-;;;; hexops.lisp — arithmetic and re-encoding of selected bytes, and statistics
+;;;; hex/ops.lisp — arithmetic and re-encoding of selected bytes, and statistics
 ;;;;
 ;;;; SPDX-License-Identifier: MIT
 ;;;; Copyright (C) 2026 Matthew Kennedy <burnsidemk@gmail.com>

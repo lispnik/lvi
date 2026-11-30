@@ -160,6 +160,9 @@ created exclusively, so a link planted at PATH is never written through."
 (defun file-mtime (path)
   (ignore-errors (sb-posix:stat-mtime (sb-posix:stat (namestring path)))))
 
+(defparameter *lazy-file-bytes* (* 8 1024 1024)
+  "Files of at least this many bytes are read lazily (see filerope.lisp).")
+
 (defun load-file-into-buffer (b path &key bytes)
   "Load PATH into B. Returns (values lines chars converted-p) or NIL for a new
 file. With BYTES the buffer becomes a hex view: one character for each byte."

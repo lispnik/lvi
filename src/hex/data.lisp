@@ -1,4 +1,4 @@
-;;;; hexdata.lisp — bytes as typed values, and checksums
+;;;; hex/data.lisp — bytes as typed values, and checksums
 ;;;;
 ;;;; SPDX-License-Identifier: MIT
 ;;;; Copyright (C) 2026 Matthew Kennedy <burnsidemk@gmail.com>

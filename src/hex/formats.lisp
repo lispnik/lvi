@@ -1,9 +1,9 @@
-;;;; hexformats.lisp — templates for common file formats, and how to recognise them
+;;;; hex/formats.lisp — templates for common file formats, and how to recognise them
 ;;;;
 ;;;; SPDX-License-Identifier: MIT
 ;;;; Copyright (C) 2026 Matthew Kennedy <burnsidemk@gmail.com>
 ;;;;
-;;;; These are ordinary templates (see hexstruct.lisp): :structdef lists them
+;;;; These are ordinary templates (see hex/struct.lisp): :structdef lists them
 ;;;; and a file of your own can replace any of them. :struct auto looks at how
 ;;;; the file begins and reads the right one, in the file's byte order.
 

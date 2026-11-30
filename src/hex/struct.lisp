@@ -1,4 +1,4 @@
-;;;; hexstruct.lisp — :struct, reading bytes as named fields
+;;;; hex/struct.lisp — :struct, reading bytes as named fields
 ;;;;
 ;;;; SPDX-License-Identifier: MIT
 ;;;; Copyright (C) 2026 Matthew Kennedy <burnsidemk@gmail.com>
@@ -32,7 +32,7 @@
 ;;;;   }
 ;;;;   magic shape 53485031   # :struct auto reads shape where a file starts so
 ;;;;
-;;;; hexformats.lisp holds templates for some common file formats.
+;;;; hex/formats.lisp holds templates for some common file formats.
 
 (in-package #:lvi)
 

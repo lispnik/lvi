@@ -357,7 +357,7 @@ forever once empty, so a :normal argument can never read the terminal."
          (entry (first (funcall from b))))
     (unless entry
       (vi-error (if (eq from 'buffer-undo-list) "Already at oldest change" "Already at newest change")))
-    ;; A step made in the other view is read as this one (hex.lisp); this can refuse.
+    ;; A step made in the other view is read as this one (byteview.lisp); this can refuse.
     (multiple-value-bind (text line col tag) (undo-entry-in-view ed entry)
       (funcall (fdefinition (list 'setf from)) (rest (funcall from b)) b)
       (funcall (fdefinition (list 'setf to))

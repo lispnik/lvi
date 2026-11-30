@@ -19,6 +19,9 @@
 (defconstant +attr-form+ 10)
 (defconstant +attr-definition+ 11)
 (defconstant +attr-match+ 12)
+;; Not syntax, but numbered with the rest (see display.lisp).
+(defconstant +attr-inactive-status+ 13)
+(defconstant +attr-changed+ 14)
 
 (defparameter *syntax-max-chars* 8000000
   "Buffers longer than this are not highlighted.")

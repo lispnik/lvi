@@ -1,4 +1,4 @@
-;;;; hexdiff.lisp — comparing two files in the hex view
+;;;; hex/diff.lisp — comparing two files in the hex view
 ;;;;
 ;;;; SPDX-License-Identifier: MIT
 ;;;; Copyright (C) 2026 Matthew Kennedy <burnsidemk@gmail.com>
@@ -24,6 +24,13 @@
   a b                 ; the two buffers
   text-a text-b       ; the ropes SEGMENTS was computed for
   (segments #()))
+
+;;; A segment seen from one side: the A side, or the other.
+(declaim (inline seg-start seg-length seg-other-start seg-other-length))
+(defun seg-start (seg a-side) (if a-side (dseg-a seg) (dseg-b seg)))
+(defun seg-length (seg a-side) (if a-side (dseg-alen seg) (dseg-blen seg)))
+(defun seg-other-start (seg a-side) (if a-side (dseg-b seg) (dseg-a seg)))
+(defun seg-other-length (seg a-side) (if a-side (dseg-blen seg) (dseg-alen seg)))
 
 (defparameter +diff-gram+ 7 "Bytes that must match for a place to be tried as where two files agree again.")
 (defparameter +diff-confirm+ 16 "Bytes that must then match for it to be taken.")
@@ -236,12 +243,6 @@ to date with both buffers' bytes."
         (setf (hexdiff-text-a d) ta
               (hexdiff-text-b d) tb))
       (values (hexdiff-segments d) (eq b (hexdiff-a d))))))
-
-(declaim (inline seg-start seg-length seg-other-start seg-other-length))
-(defun seg-start (seg a-side) (if a-side (dseg-a seg) (dseg-b seg)))
-(defun seg-length (seg a-side) (if a-side (dseg-alen seg) (dseg-blen seg)))
-(defun seg-other-start (seg a-side) (if a-side (dseg-b seg) (dseg-a seg)))
-(defun seg-other-length (seg a-side) (if a-side (dseg-blen seg) (dseg-alen seg)))
 
 (defun seg-index-at (segs a-side offset)
   "Index of the last segment that starts at or before OFFSET on this side."

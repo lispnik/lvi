@@ -12,8 +12,7 @@
 ;;; 6 status line, then syntax (see syntax.lisp): 7 comment, 8 string, 9 keyword,
 ;;; 10 special form, 11 defined name, 12 matching bracket; 13 the status line of a
 ;;; window that is not current, and the bar between side-by-side windows; 14 a
-;;; byte changed since the buffer was saved (hex.lisp)
-(defconstant +attr-inactive-status+ 13)
+;;; byte changed since the buffer was saved (hex/render.lisp)
 
 (defparameter *attr-sgr*
   (vector "0" "0;7" "0;30;43" "0;97;41" "0;34" "0;33" "0;1;7"

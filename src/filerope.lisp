@@ -22,8 +22,6 @@
 
 (in-package #:lvi)
 
-(defparameter *lazy-file-bytes* (* 8 1024 1024)
-  "Files of at least this many bytes are read lazily.")
 (defparameter +file-chunk-bytes+ 32768)
 (defparameter *leaf-cache-max* 128 "Decoded chunks kept; all are dropped when it fills.")
 
