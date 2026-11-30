@@ -6,6 +6,10 @@
 ;;;; Every node caches its character count and newline count, so offset and
 ;;;; line lookups are O(log n). Nodes are never mutated: each edit returns a
 ;;;; new root sharing all untouched subtrees, which makes undo a list of roots.
+;;;;
+;;;; A leaf holds its text, or names a byte range of a file (see filerope.lisp)
+;;;; that is decoded when the text is asked for. Only LEAF-TEXT knows the
+;;;; difference, so a large file costs memory only for the parts that changed.
 
 (in-package #:lvi)
 
@@ -36,15 +40,32 @@
 
 (defstruct (rope (:constructor nil) (:copier nil))
   (chars 0 :type fixnum :read-only t)
-  (lines 0 :type fixnum :read-only t))
+  (lines 0 :type fixnum :read-only t)
+  ;; How many of CHARS are held in memory rather than in a file.
+  (mem 0 :type fixnum :read-only t))
 
 (defstruct (leaf (:include rope)
-                 (:constructor %make-leaf (text chars lines))
+                 (:conc-name %leaf-)
+                 (:constructor %make-leaf (text chars lines &aux (mem chars)))
+                 (:constructor %make-file-leaf (source start bytes chars lines))
                  (:copier nil))
-  (text (make-string 0) :type text :read-only t))
+  (text nil :type (or null text) :read-only t)
+  ;; For a file leaf: TEXT is NIL and the text is BYTES bytes at START in SOURCE.
+  (source nil :read-only t)
+  (start 0 :type fixnum :read-only t)
+  (bytes 0 :type fixnum :read-only t))
+
+(declaim (ftype (function (t) text) file-leaf-text))
+
+(declaim (inline leaf-text file-leaf-p))
+(defun leaf-text (leaf)
+  (or (%leaf-text leaf) (file-leaf-text leaf)))
+
+(defun file-leaf-p (node)
+  (and (leaf-p node) (null (%leaf-text node))))
 
 (defstruct (branch (:include rope)
-                   (:constructor %make-branch (left right chars lines height))
+                   (:constructor %make-branch (left right chars lines height mem))
                    (:copier nil))
   (left nil :type rope :read-only t)
   (right nil :type rope :read-only t)
@@ -68,7 +89,8 @@
   (%make-branch l r
                 (+ (rope-chars l) (rope-chars r))
                 (+ (rope-lines l) (rope-lines r))
-                (1+ (max (height l) (height r)))))
+                (1+ (max (height l) (height r)))
+                (+ (rope-mem l) (rope-mem r))))
 
 (defun balance (l r)
   "Join L and R, whose heights differ by at most 2, with AVL rotations."
@@ -112,6 +134,7 @@
   "Return two ropes: the first K characters of R and the rest."
   (cond ((<= k 0) (values +empty-rope+ r))
         ((>= k (rope-chars r)) (values r +empty-rope+))
+        ((file-leaf-p r) (split-file-leaf r k))
         ((leaf-p r)
          (let ((s (leaf-text r)))
            (values (make-leaf (subseq s 0 k)) (make-leaf (subseq s k)))))
@@ -157,6 +180,29 @@
 (defun rope-string (r)
   (rope-substring r 0 (rope-chars r)))
 
+(defun same-file-range-p (a b)
+  "True if A and B are file leaves over the same bytes."
+  (and (file-leaf-p a) (file-leaf-p b)
+       (eq (%leaf-source a) (%leaf-source b))
+       (= (%leaf-start a) (%leaf-start b))
+       (= (%leaf-bytes a) (%leaf-bytes b))))
+
+(defun map-rope-leaves (fn r)
+  "Call FN on each non-empty leaf of R in order."
+  (labels ((walk (n)
+             (cond ((branch-p n) (walk (branch-left n)) (walk (branch-right n)))
+                   ((plusp (rope-chars n)) (funcall fn n)))))
+    (walk r)))
+
+(defun leaves-to-rope (leaves)
+  "A balanced rope over the vector LEAVES."
+  (labels ((build (s e)
+             (if (= (- e s) 1)
+                 (aref leaves s)
+                 (let ((mid (floor (+ s e) 2)))
+                   (mk (build s mid) (build mid e))))))
+    (if (zerop (length leaves)) +empty-rope+ (build 0 (length leaves)))))
+
 (defun rope-mismatch (a b)
   "Offset of the first character at which ropes A and B differ, or NIL if they
 hold the same text. Leaves the two share are skipped without being compared."
@@ -179,7 +225,7 @@ hold the same text. Leaves the two share are skipped without being compared."
             (setf pb 0))
           (cond ((and (null la) (null lb)) (return nil))
                 ((or (null la) (null lb)) (return off))
-                ((and (eq la lb) (= pa pb))
+                ((and (= pa pb) (or (eq la lb) (same-file-range-p la lb)))
                  (incf off (- (rope-chars la) pa))
                  (setf pa (rope-chars la) pb pa))
                 (t (let* ((n (min (- (rope-chars la) pa) (- (rope-chars lb) pb)))
@@ -232,6 +278,7 @@ hold the same text. Leaves the two share are skipped without being compared."
   (labels ((check (n)
              (if (leaf-p n)
                  (and (= (rope-chars n) (length (leaf-text n)))
+                      (= (rope-mem n) (if (file-leaf-p n) 0 (rope-chars n)))
                       (= (rope-lines n) (count #\Newline (leaf-text n)))
                       (typep (leaf-text n) 'text)
                       0)
@@ -243,6 +290,7 @@ hold the same text. Leaves the two share are skipped without being compared."
                                              (rope-chars (branch-right n))))
                         (= (rope-lines n) (+ (rope-lines (branch-left n))
                                              (rope-lines (branch-right n))))
+                        (= (rope-mem n) (+ (rope-mem (branch-left n)) (rope-mem (branch-right n))))
                         (= (branch-height n) (1+ (max hl hr)))
                         (branch-height n))))))
     (and (check r) t)))

@@ -12,6 +12,7 @@
   +/pattern  start at the first match of pattern
   -c cmd     run ex command cmd after loading the first file
   -R         readonly
+  -b         open the first file in the hex view
   -u file    use file instead of ~~/.exrc (NONE for none)
   -r         list swap files; with a file, recover it
   --swank [PORT]  start a Swank server (default port 4005)
@@ -23,12 +24,13 @@
 
 (defun parse-arguments (args)
   "Returns a plist (:files :commands :readonly :init)."
-  (let ((files '()) (commands '()) (readonly nil) (init :default) (recover nil) (swank nil))
+  (let ((files '()) (commands '()) (readonly nil) (init :default) (recover nil) (swank nil) (hex nil))
     (loop while args do
       (let ((a (pop args)))
         (cond ((string= a "--version") (format t "lvi ~A~%" (lvi-version)) (uiop:quit 0))
               ((or (string= a "-h") (string= a "--help")) (usage) (uiop:quit 0))
               ((string= a "-R") (setf readonly t))
+              ((string= a "-b") (setf hex t))
               ((string= a "-r") (setf recover t))
               ((string= a "--swank")
                (setf swank (if (and args (every #'digit-char-p (first args)))
@@ -41,7 +43,7 @@
               ((and (plusp (length a)) (char= (char a 0) #\+)) (push (subseq a 1) commands))
               (t (push a files)))))
     (list :files (nreverse files) :commands (nreverse commands) :readonly readonly :init init
-          :recover recover :swank swank)))
+          :recover recover :swank swank :hex hex)))
 
 (defun load-init-files (ed init)
   (handler-case
@@ -178,6 +180,7 @@ threads (Swank workers, compiler notes) never lands on the terminal."
                (setf (editor-files ed) files)
                (when files
                  (handler-case (progn (edit-file ed (first files))
+                                      (when (getf options :hex) (switch-buffer-mode ed t))
                                       (when (getf options :recover) (recover-buffer ed)))
                    (vi-error (e) (set-error-message ed (vi-error-message e))))))
              (unless (getf options :files) (choose-swap-path ed))

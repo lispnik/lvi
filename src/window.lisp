@@ -54,6 +54,10 @@
     (when (eq (win-buffer w) old)
       (setf (win-buffer w) new (win-line w) 0 (win-col w) 0 (win-top w) 0 (win-leftcol w) 0))))
 
+(defun popup-buffer-p (b)
+  "True for the history and results windows, which open above a window and give way to it."
+  (member (buffer-kind b) '(:history :hexlist)))
+
 (defun node-parent (root node)
   (when (wsplit-p root)
     (if (member node (wsplit-children root))
@@ -121,7 +125,7 @@
         (win-top w) (window-top ed)
         (win-leftcol w) (window-leftcol ed))
   ;; Only the history window keeps a height of its own.
-  (unless (eq (buffer-kind (editor-buffer ed)) :history) (setf (win-fixed w) nil))
+  (unless (popup-buffer-p (editor-buffer ed)) (setf (win-fixed w) nil))
   w)
 
 (defun load-win (ed w)
@@ -231,9 +235,10 @@ same buffer and becomes current."
   (let ((windows (editor-windows ed))
         (current (editor-current-win ed)))
     (when (null (rest windows)) (vi-error "Cannot close the last window"))
+    (when (eq (buffer-kind (editor-buffer ed)) :hexlist) (hexlist-closing ed))
     (let* ((pos (position current windows))
            (origin (editor-history-origin ed))
-           (next (cond ((and (eq (buffer-kind (editor-buffer ed)) :history)
+           (next (cond ((and (popup-buffer-p (editor-buffer ed))
                              (not (eq origin current)) (member origin windows))
                         ;; The history window gives way to the window it came from.
                         origin)

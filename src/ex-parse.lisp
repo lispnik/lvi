@@ -207,6 +207,9 @@ BODY can leave early with (return-from ex ...)."
 (defun execute-ex-line (ed line &key (record t))
   "Execute one ex command line, as typed after :."
   (let ((s (string-left-trim '(#\: #\Space #\Tab) line)))
+    ;; In a hex view a bare number is an offset, not a line.
+    (when (and (buffer-hex (editor-buffer ed)) (hex-ex-goto ed s))
+      (return-from execute-ex-line nil))
     (unless (string= s "")
       (when record (setf (editor-last-ex ed) s))
       (with-change-group (ed)

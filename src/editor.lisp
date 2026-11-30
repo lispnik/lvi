@@ -7,6 +7,9 @@
 
 (defvar *editor* nil "The running editor.")
 
+(defvar *hex-selection* nil
+  "While an ex command typed from a hex selection runs: (start . end), END exclusive.")
+
 (defclass editor ()
   ((buffer :initform (make-buffer) :accessor editor-buffer)
    (line :initform 0 :accessor cursor-line)
@@ -78,6 +81,20 @@
    (list-buffer :initform nil :accessor editor-list-buffer)
    (history-kind :initform #\: :accessor editor-history-kind
                  :documentation "Which history the history window shows: #\\: #\\/ or #\\?.")
+   (hexlist-offsets :initform #() :accessor editor-hexlist-offsets
+                    :documentation "The offset each line of the results window goes to.")
+   (hexlist-target :initform nil :accessor editor-hexlist-target)
+   (hexlist-pane :initform nil :accessor editor-hexlist-pane)
+   (hexlist-writers :initform #() :accessor editor-hexlist-writers
+                    :documentation "For each line of a :struct list, a function that changes its field, or NIL.")
+   (hexlist-refresh :initform nil :accessor editor-hexlist-refresh
+                    :documentation "A function that reads the list's lines again.")
+   (hexlist-return :initform nil :accessor editor-hexlist-return
+                   :documentation "(line col top) of the window under the results window when it opened.")
+   (last-struct :initform nil :accessor editor-last-struct)
+   (hex-last-change :initform nil :accessor editor-hex-last-change
+                    :documentation "The last hex view command that changed bytes, for . to repeat:
+(function count register keys selected-bytes).")
    (history-origin :initform nil :accessor editor-history-origin
                    :documentation "The window the history window was opened from.")))
 
@@ -126,7 +143,8 @@
     (let ((len (line-length b (cursor-line ed))))
       (setf (cursor-col ed)
             (max 0 (min (cursor-col ed)
-                        (if (insert-like-mode-p ed) len (max 0 (1- len)))))))))
+                        ;; In a hex view the cursor may sit on a newline byte, or at the end.
+                        (if (or (insert-like-mode-p ed) (buffer-hex b)) len (max 0 (1- len)))))))))
 
 (defun update-want-col (ed)
   (setf (want-col ed) (vcol-of (current-line-text ed) (cursor-col ed))))
@@ -202,8 +220,16 @@ forever once empty, so a :normal argument can never read the terminal."
   (or (some #'source-has-keys (editor-sources ed))
       (funcall (editor-key-pending-fn ed) ed)))
 
+(defvar *key-log* nil
+  "While a hex view command runs: a vector that collects the keys it reads, so . can type them again.")
+
 (defun next-key (ed)
   "Return the next key, and true as second value if it must not be remapped."
+  (multiple-value-bind (k noremap) (next-key-1 ed)
+    (when *key-log* (vector-push-extend k *key-log*))
+    (values k noremap)))
+
+(defun next-key-1 (ed)
   (loop
     (let ((src (first (editor-sources ed))))
       (cond ((null src)
@@ -287,14 +313,15 @@ forever once empty, so a :normal argument can never read the terminal."
                 (,before (buffer-text ,b))
                 (,l (cursor-line ,ed))
                 (,c (cursor-col ,ed))
-                (,lt (line-text ,b ,l))
+                ;; U restores a line; a hex view has no use for it, and its "lines" can be huge.
+                (,lt (if (buffer-hex ,b) "" (line-text ,b ,l)))
                 (,n (line-count ,b)))
            (unwind-protect (progn ,@body)
              (when (and (eq ,b (editor-buffer ,ed))
                         (not *undo-touched*)
                         (not (eq ,before (buffer-text ,b))))
                (record-undo ,b ,before ,l ,c)
-               (unless *u-command*
+               (unless (or *u-command* (buffer-hex ,b))
                  (note-line-change ,ed ,l ,lt (/= ,n (line-count ,b))))))))))
 
 (defparameter +u-mark+ (code-char 0))
@@ -324,23 +351,26 @@ forever once empty, so a :normal argument can never read the terminal."
       (set-mark b +u-mark+ (line-start b l))
       (set-cursor ed l (cursor-col ed)))))
 
-(defun undo (ed)
+(defun undo-step (ed from to)
+  "Move one step from list FROM (an accessor's name) to list TO."
   (let* ((b (editor-buffer ed))
-         (entry (pop (buffer-undo-list b))))
-    (unless entry (vi-error "Already at oldest change"))
-    (push (list (buffer-text b) (cursor-line ed) (cursor-col ed)) (buffer-redo-list b))
-    (setf (buffer-text b) (first entry)
-          *undo-touched* t)
-    (set-cursor ed (second entry) (third entry))))
+         (entry (first (funcall from b))))
+    (unless entry
+      (vi-error (if (eq from 'buffer-undo-list) "Already at oldest change" "Already at newest change")))
+    ;; A step made in the other view is read as this one (hex.lisp); this can refuse.
+    (multiple-value-bind (text line col tag) (undo-entry-in-view ed entry)
+      (funcall (fdefinition (list 'setf from)) (rest (funcall from b)) b)
+      (funcall (fdefinition (list 'setf to))
+               (cons (list (buffer-text b) (cursor-line ed) (cursor-col ed) (buffer-view-tag b))
+                     (funcall to b))
+               b)
+      (setf (buffer-text b) text
+            *undo-touched* t)
+      (apply-view-tag b tag)
+      (set-cursor ed line col))))
 
-(defun redo (ed)
-  (let* ((b (editor-buffer ed))
-         (entry (pop (buffer-redo-list b))))
-    (unless entry (vi-error "Already at newest change"))
-    (push (list (buffer-text b) (cursor-line ed) (cursor-col ed)) (buffer-undo-list b))
-    (setf (buffer-text b) (first entry)
-          *undo-touched* t)
-    (set-cursor ed (second entry) (third entry))))
+(defun undo (ed) (undo-step ed 'buffer-undo-list 'buffer-redo-list))
+(defun redo (ed) (undo-step ed 'buffer-redo-list 'buffer-undo-list))
 
 ;;; Files
 
@@ -349,6 +379,7 @@ forever once empty, so a :normal argument can never read the terminal."
         ((eq (buffer-kind b) :list) "[Locations]")
         ((eq (buffer-kind b) :help) "[Help]")
         ((eq (buffer-kind b) :history) "[History]")
+        ((eq (buffer-kind b) :hexlist) "[Results]")
         (t "[No Name]")))
 
 (defun file-info-message (ed)
@@ -409,7 +440,7 @@ changes in the buffer left behind are thrown away."
     (when (and existing (not (eq existing old-buffer)))
       (when (and discard old-file-p (buffer-modified-p old-buffer)
                  (not (buffer-in-other-window-p ed old-buffer)))
-        (remove-buffer-swap old-buffer)
+        (discard-buffer-files old-buffer)
         (unregister-buffer ed old-buffer))
       (return-from edit-file (show-file-buffer ed existing)))
     (let ((b (make-buffer)))
@@ -420,7 +451,7 @@ changes in the buffer left behind are thrown away."
         (cond
           (existing
            ;; Reloading: the new buffer takes the old one's place everywhere.
-           (remove-buffer-swap old-buffer)
+           (discard-buffer-files old-buffer)
            (setf (buffer-number b) (buffer-number old-buffer)
                  (editor-buffers ed) (substitute b old-buffer (editor-buffers ed)))
            (replace-buffer-in-windows ed old-buffer b))
@@ -430,7 +461,7 @@ changes in the buffer left behind are thrown away."
              (cond ((and (buffer-modified-p old-buffer) (not discard)))
                    ((buffer-modified-p old-buffer)
                     (unless shown
-                      (remove-buffer-swap old-buffer)
+                      (discard-buffer-files old-buffer)
                       (unregister-buffer ed old-buffer)))
                    (t
                     (remove-buffer-swap old-buffer)
@@ -448,9 +479,9 @@ changes in the buffer left behind are thrown away."
         (set-cursor ed 0 0)
         (goto-line-first-nonblank ed 0)
         (if lines
-            (set-message ed "\"~A\"~:[~; [binary]~]~:[~; [CRLF]~]~:[~; [noeol]~] ~D line~:P, ~D character~:P"
+            (set-message ed "\"~A\"~:[~; [binary]~]~:[~; [CRLF]~]~:[~; [noeol]~] ~D line~:P, ~D character~:P~:[~;  (:hex for a hex view)~]"
                          path (or converted (buffer-binary b)) (eq (buffer-line-ending b) :crlf)
-                         (buffer-missing-eol b) lines chars)
+                         (buffer-missing-eol b) lines chars (or converted (buffer-binary b)))
             (set-message ed "\"~A\" [New File]" path))
         (check-swap-on-open ed)
         (run-hooks ed :buf-read-post)

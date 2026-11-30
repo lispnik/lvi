@@ -7,8 +7,8 @@
 
 (defun quit-editor (ed)
   (run-hooks ed :editor-quit)
-  (dolist (b (file-buffers ed)) (remove-buffer-swap b))
-  (remove-swap ed)
+  (dolist (b (file-buffers ed)) (discard-buffer-files b))
+  (discard-buffer-files (editor-buffer ed))
   (let ((repl (editor-repl ed)))
     (when repl (swank-close (repl-connection repl))))
   (throw 'quit-editor t))
@@ -133,6 +133,10 @@
   (let* ((b (editor-buffer ed))
          (args (exinv-args inv))
          (whole (and (= (exinv-line1 inv) 0) (= (exinv-line2 inv) (last-line b)))))
+    ;; From a hex selection, :w FILE writes the selected bytes.
+    (when (and *hex-selection* (buffer-hex b) (not quit-after)
+               (plusp (length (trim-blanks args))) (not (find (char (trim-blanks args) 0) "!>")))
+      (return-from write-command (hex-write-selection ed (file-arg ed args))))
     (cond
       ((and (plusp (length args)) (char= (char args 0) #\!))
        (let ((command (expand-shell-command ed (subseq args 1))))
@@ -621,51 +625,86 @@
          (when (> subs (option :report))
            (set-message ed "~D substitution~:P on ~D line~:P" subs lines-changed)))))
 
+(defparameter +substitute-batch-chars+ 262144
+  "The non-interactive :s replaces about this much text at a time.")
+
 (defun substitute-lines-bulk (ed l1 l2 scanner pattern replacement flags)
-  "Non-interactive :s. Builds the new text for L1..L2 in one pass and replaces
-it with a single edit; marks on the range are put back on their lines."
+  "Non-interactive :s. Reads L1..L2 in one pass over the text as it was, and
+replaces it a batch of lines at a time, so that a substitute over a huge range
+never holds the whole of it; marks on the range are put back on their lines."
   (let* ((b (editor-buffer ed))
          (global (find #\g flags))
+         (report-only (find #\n flags))
+         (range-start (line-start b l1))
+         ;; Marks in the range, and the lines they must come back to.
+         (saved (unless report-only
+                  (loop with range-end = (line-end b l2)
+                        for tr in (buffer-trackers b)
+                        when (and (tracker-valid tr) (<= range-start (tracker-offset tr) range-end))
+                          collect (multiple-value-bind (l c) (offset-pos b (tracker-offset tr))
+                                    (list tr l c)))))
+         (line-map (make-hash-table))
          (out (make-string-output-stream))
-         (line-map (make-array (1+ (- l2 l1)) :initial-element 0))
+         (batch-start range-start)      ; where the batch begins in the buffer as it is now
+         (batch-old 0)                  ; characters of old text in the batch
+         (batch-new 0)
+         (batch-lines 0)
+         (batch-changed nil)
+         (first-change nil)
          (subs 0) (lines-changed 0) (last-changed nil) (new-line l1))
-    (map-lines b
-               (lambda (line s)
-                 (setf (aref line-map (- line l1)) new-line)
-                 (unless (= line l1) (write-char #\Newline out))
-                 (let ((matches (line-matches scanner s :first-only (not global)))
-                       (pos 0) (added 0))
-                   (if (null matches)
-                       (write-string s out)
-                       (progn
-                         (dolist (m matches)
-                           (destructuring-bind (ms me rs re) m
-                             (let ((rep (expand-replacement replacement s ms me rs re)))
-                               (incf subs)
-                               (incf added (count #\Newline rep))
-                               (write-string s out :start pos :end ms)
-                               (write-string rep out)
-                               (setf pos me))))
-                         (write-string s out :start pos)
-                         (incf lines-changed)
-                         (setf last-changed (+ new-line added))))
-                   (incf new-line (1+ added)))
-                 nil)
-               l1 l2)
-    (when (and (plusp subs) (not (find #\n flags)))
-      (let* ((start (line-start b l1))
-             (end (line-end b l2))
-             (saved (loop for tr in (buffer-trackers b)
-                          when (and (tracker-valid tr) (<= start (tracker-offset tr) end))
-                            collect (multiple-value-bind (l c) (offset-pos b (tracker-offset tr))
-                                      (list tr l c)))))
-        (buffer-replace b start end (get-output-stream-string out))
-        (loop for (tr l c) in saved
-              for nl = (aref line-map (- l l1))
-              do (setf (tracker-valid tr) t
-                       (tracker-offset tr) (+ (line-start b nl) (min c (line-length b nl)))))))
+    (dolist (entry saved) (setf (gethash (second entry) line-map) t))
+    (flet ((flush ()
+             (when (plusp batch-lines)
+               (let ((new (get-output-stream-string out)))
+                 (when (and batch-changed (not report-only))
+                   (unless first-change (setf first-change batch-start))
+                   (buffer-replace b batch-start (+ batch-start batch-old) new))
+                 ;; Past the batch and the newline that follows it.
+                 (incf batch-start (1+ (if (and batch-changed (not report-only)) (length new) batch-old))))
+               (setf batch-old 0 batch-new 0 batch-lines 0 batch-changed nil))))
+      (map-lines b
+                 (lambda (line s)
+                   (when (gethash line line-map) (setf (gethash line line-map) new-line))
+                   (when (plusp batch-lines)
+                     (write-char #\Newline out)
+                     (incf batch-old)
+                     (incf batch-new))
+                   (incf batch-lines)
+                   (incf batch-old (length s))
+                   (let ((matches (line-matches scanner s :first-only (not global)))
+                         (pos 0) (added 0))
+                     (if (null matches)
+                         (progn (write-string s out) (incf batch-new (length s)))
+                         (progn
+                           (dolist (m matches)
+                             (destructuring-bind (ms me rs re) m
+                               (let ((rep (expand-replacement replacement s ms me rs re)))
+                                 (incf subs)
+                                 (incf added (count #\Newline rep))
+                                 (write-string s out :start pos :end ms)
+                                 (write-string rep out)
+                                 (incf batch-new (+ (- ms pos) (length rep)))
+                                 (setf pos me))))
+                           (write-string s out :start pos)
+                           (incf batch-new (- (length s) pos))
+                           (incf lines-changed)
+                           (setf batch-changed t
+                                 last-changed (+ new-line added))))
+                     (incf new-line (1+ added)))
+                   (when (>= (max batch-old batch-new) +substitute-batch-chars+) (flush))
+                   nil)
+                 l1 l2)
+      (flush))
+    (when first-change
+      ;; As after one edit of the whole range.
+      (set-mark b #\. range-start)
+      (set-mark b #\[ range-start)
+      (loop for (tr l c) in saved
+            for nl = (gethash l line-map)
+            do (setf (tracker-valid tr) t
+                     (tracker-offset tr) (+ (line-start b nl) (min c (line-length b nl))))))
     (finish-substitute ed pattern subs lines-changed last-changed
-                       :quiet (find #\e flags) :report-only (find #\n flags))))
+                       :quiet (find #\e flags) :report-only report-only)))
 
 (defun exinv-clamp (ed line)
   (max 0 (min line (last-line (editor-buffer ed)))))

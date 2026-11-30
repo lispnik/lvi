@@ -30,7 +30,29 @@ A LEFT tracker stays put when text is inserted exactly at it."
    (binary :initform nil :accessor buffer-binary
            :documentation "True if the file had bytes that are not UTF-8 text; it is written back byte for byte.")
    (mtime :initform nil :accessor buffer-mtime)
-   (kind :initform :file :accessor buffer-kind :documentation ":file, :repl, :list, :help or :history")
+   (hex :initform nil :accessor buffer-hex
+        :documentation "True in byte mode: each character is one byte of the file (see hex.lisp).")
+   (hex-pane :initform :hex :accessor buffer-hex-pane :documentation ":hex or :text, where the cursor is.")
+   (hex-nibble :initform 0 :accessor buffer-hex-nibble :documentation "1 while the second digit of a byte is awaited.")
+   (hex-state :initform nil :accessor buffer-hex-state :documentation ":insert or :replace while bytes are typed.")
+   (hex-anchor :initform nil :accessor buffer-hex-anchor :documentation "Offset where a hex selection began.")
+   (hex-origin :initform 0 :accessor buffer-hex-origin :documentation "An offset that starts a row.")
+   (hex-peer :initform nil :accessor buffer-hex-peer :documentation "The buffer this one is compared with.")
+   (hex-diff :initform nil :accessor buffer-hex-diff
+             :documentation "The comparison (hexdiff.lisp) this buffer and its peer are in.")
+   (hex-bookmarks :initform '() :accessor buffer-hex-bookmarks :documentation "((name . tracker) ...)")
+   (hex-search :initform nil :accessor buffer-hex-search :documentation "(pattern . forward) of the last search.")
+   (hex-change-cache :initform nil :accessor buffer-hex-change-cache)
+   (hex-highlight :initform nil :accessor buffer-hex-highlight
+                  :documentation "(start . end) of bytes marked for a result being looked at.")
+   (view-memo :initform (make-hash-table :test 'eq) :reader buffer-view-memo
+              :documentation "Ropes already turned into the other view (see hex.lisp).")
+   (no-spill :initform nil :accessor buffer-no-spill
+             :documentation "True once moving text to a scratch file has failed.")
+   (sources :initform '() :accessor buffer-sources
+            :documentation "The private file copies its file leaves read from (see filerope.lisp).")
+   (kind :initform :file :accessor buffer-kind
+         :documentation ":file, :repl, :list, :help, :history or :hexlist")
    (syntax-cache :initform nil :accessor buffer-syntax-cache)
    (number :initform nil :accessor buffer-number
            :documentation "Position in the editor's buffer list, once it is in it.")
@@ -52,7 +74,10 @@ A LEFT tracker stays put when text is inserted exactly at it."
 
 (defun set-buffer-string (b string)
   "Replace all text, clearing undo history and marks; the result counts as saved."
-  (let ((r (string-to-rope string)))
+  (set-buffer-rope b (string-to-rope string)))
+
+(defun set-buffer-rope (b r)
+  (progn
     (setf (buffer-text b) r
           (buffer-saved-text b) r
           (buffer-undo-list b) '()
@@ -60,6 +85,7 @@ A LEFT tracker stays put when text is inserted exactly at it."
           (buffer-trackers b) '()
           (buffer-tracker-sets b) '())
     (clrhash (buffer-marks b))
+    (clrhash (buffer-view-memo b))
     b))
 
 (defun buffer-modified-p (b)
@@ -111,7 +137,8 @@ A LEFT tracker stays put when text is inserted exactly at it."
 
 (defun map-lines (b fn start end)
   "Call FN with (line text) for lines START..END in order, reading the rope in
-large chunks. Stops and returns the first non-NIL value FN returns."
+large chunks. Stops and returns the first non-NIL value FN returns. The lines
+are those of the text when MAP-LINES was called, whatever FN does to the buffer."
   (let* ((r (buffer-text b))
          (total (rope-chars r))
          (end (min end (last-line b)))
@@ -135,7 +162,10 @@ large chunks. Stops and returns the first non-NIL value FN returns."
                  (return-from map-lines (funcall fn line (subseq chunk pos))))
                 ((zerop pos)
                  ;; A line longer than a chunk: read it whole.
-                 (let ((le (line-end b line)))
+                 ;; Measured on R, which stays the text even if FN edits the buffer.
+                 (let ((le (if (>= line (rope-lines r))
+                               total
+                               (1- (rope-line-start r (1+ line))))))
                    (let ((v (funcall fn line (rope-substring r off le))))
                      (when v (return-from map-lines v)))
                    (incf line)
@@ -262,6 +292,7 @@ large chunks. Stops and returns the first non-NIL value FN returns."
     (dolist (ts (buffer-tracker-sets b))
       (ts-adjust ts old start end delta))
     (setf (buffer-text b) (rope-insert (rope-delete old start end) start string))
+    (maybe-spill-buffer b)
     (set-mark b #\. start)
     (set-mark b #\[ start)
     (set-mark b #\] (max start (1- (+ start (length string)))))
@@ -284,8 +315,16 @@ large chunks. Stops and returns the first non-NIL value FN returns."
 (defvar *in-change-group* nil)
 (defvar *undo-touched* nil)
 
+(defun buffer-view-tag (b)
+  "What kind of text B's rope is: (:hex), or (:text line-ending missing-eol binary)."
+  (if (buffer-hex b)
+      '(:hex)
+      (list :text (buffer-line-ending b) (buffer-missing-eol b) (buffer-binary b))))
+
 (defun record-undo (b old-text line col)
-  (push (list old-text line col) (buffer-undo-list b))
+  ;; An undo step is (rope line col view): the view says how to read the rope
+  ;; if the buffer has since changed between text and hex.
+  (push (list old-text line col (buffer-view-tag b)) (buffer-undo-list b))
   (let ((levels (option :undolevels)))
     (when (> (length (buffer-undo-list b)) (max 1 levels))
       (setf (buffer-undo-list b) (subseq (buffer-undo-list b) 0 (max 1 levels)))))

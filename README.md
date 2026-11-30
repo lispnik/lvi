@@ -72,7 +72,7 @@ and undoes in one step.
 Options: `tabstop shiftwidth autoindent expandtab ignorecase smartcase wrapscan magic
 number list wrap showmode ruler scrolloff hlsearch fixeol report undolevels timeoutlen
 shell readonly textwidth lisp lispwords equalprg swapfile laststatus statusline syntax
-showmatch hidden cedit` (with vi abbreviations, `no`, `inv`, `!`, `?`, `&`, `+=`, `-=`).
+showmatch hidden cedit hexcols hexgroup hexpara hexdecimal hexinspect bigendian` (with vi abbreviations, `no`, `inv`, `!`, `?`, `&`, `+=`, `-=`).
 
 Help: `:help` opens a buffer listing every ex command, normal- and visual-mode key, text
 object, register, option (with its current value) and autocmd event. It is generated from
@@ -137,6 +137,114 @@ files are kept CRLF and a missing
 final newline is reported as `[noeol]` (restored on write unless `nofixeol`), atomic writes
 that keep file modes and write through symlinks and hard links in place, mtime check before
 overwriting.
+
+Large files: a file of 8 MB or more is not read into memory. Opening it copies it once to a
+private file in the swap directory and notes where its lines are; text is then decoded from
+that copy as you move through it, and only what you change is held in memory. A 1 GB file
+opens in a few seconds with a few tens of megabytes of heap, edits and undo stay immediate,
+and `:w` streams unchanged parts straight from the copy. Because the copy is private, the
+original can be rewritten underneath without harm. The swap file for such a buffer records
+only the changed pieces, so it is as small as your edits; `:recover` rebuilds the buffer
+from it and the copy. The copy is deleted when you quit (after a crash it is kept while a
+swap file can still use it). Whole-buffer commands (`/`, `:g`, `:%s`) still read the whole
+file, at roughly a million lines a second. The threshold is `lvi::*lazy-file-bytes*`.
+
+Hex view: `:hex` (or `lvi -b file`) shows the buffer as bytes, `:nohex` goes back. Each row
+is an offset, the bytes in hex, and the same bytes as text; `Tab` moves the cursor between
+the two panes. Under the rows an inspector reads the bytes at the cursor as signed and
+unsigned 8 to 64 bit integers, 16, 32 and 64 bit floats, binary, octal, a character, a
+UTF-8 code point, Unix dates and LEB128 numbers, and in a window of 28 rows or more also
+as a DOS date, a Windows FILETIME, an IPv4 and IPv6 address, a GUID and bits; `ge` switches
+between little and big endian. It is the same buffer underneath, one character per byte, so undo, registers, swap
+files, split windows and large-file loading all work, and a file is written back exactly.
+
+- Moving: `h l` bytes, `j k` rows, `w b` groups, `0 $` row ends, `gg G`, `^F ^B ^D ^U`,
+  `{ }` paragraphs; `:N`, `:0x1F40`, `:+16` or `:go` jump to an offset (counts are decimal).
+- Changing: `r` and `R` overwrite (two hex digits a byte, or characters in the text pane);
+  `i a A` insert and `x X d` delete, which change the file's length (the status line shows
+  by how much); `y p P` yank and put bytes, with `"a` to name a register. Changed bytes are
+  red until saved. `.` repeats the last change (on as many bytes, if it was made on a
+  selection), and `q` and `@` record and play macros.
+- Selecting: `v`, then `y d r`, or a `:` command that acts on the selection: `:w file`,
+  `:fill 00ff`, `:sum` (CRC32, MD5, SHA-256), `:strings`, `:yankas c|hex|base64|xxd`.
+- Operations on a selection: `:xor 5a`, `:and`, `:or` (the bytes given repeat as a key),
+  `:not`, `:add 1` or `:add u16 -3`, `:shl 2`, `:shr i32 1`, `:swap 4` (byte order of each
+  group), `:reverse`, `:encode base64|hex` and `:decode base64|hex` (which replace the
+  selection, changing its length). `:entropy` reports bits of information a byte and the
+  commonest bytes; `:histogram` lists every byte value by count.
+- Values: `:poke u32 1234`, `:poke f64be 3.14`, `:poke hex de ad`, `:poke text hi` write at
+  the cursor; `:find` with the same arguments searches. `/` searches for hex digits in the
+  hex pane and for text (`\xNN` for a byte) in the text pane.
+- Structure: `:struct u32le magic, u16 version, f32 x, char[8] name, pad[2]` decodes fields
+  at the cursor into a list (a leading count reads that many records; Enter on a line goes
+  to the field, and its bytes are marked). A count can name an earlier field
+  (`u8 n, char[n] name`), `cstr` reads to a NUL, and `u8 kind:3, u8 on:1` are bit fields
+  sharing a byte. `:structdef point i16 x, i16 y` names a template, which is then a type:
+  `:struct point`, `:struct 4 point`, `:struct u8 n, point[n] path`. `:structload file`
+  reads templates written as `struct NAME { TYPE NAME, ... }`; `~/.lvi-structs` and
+  `./.lvi-structs` are read automatically.
+  More field forms: `bytes[size-8] body` (a count with `+ - * /` and a number), `chunk[*]
+  chunks` (as many as reach the end of the file), `u8 kind = 1:file 2:dir` (names for
+  values), `time32`, `time64`, `filetime` and `dostime` (numbers shown as dates), and
+  pointers: `u32 off -> entry[n]` reads `entry[n]` at the offset the field holds (`~>` counts
+  from the start of the record), listed after the record's own fields.
+  `:struct auto`, or `:struct` alone the first time, recognises ELF, Mach-O, PNG, ZIP and
+  gzip files and reads their headers in the file's own byte order: section and program
+  headers, load commands, PNG chunks, and a ZIP's directory followed to each file's header.
+  The templates are ordinary ones (`:structdef` lists them) in `src/hexformats.lisp`; a
+  line `magic NAME 89504e47` in a template file adds a format of your own.
+  In the list, `:field VALUE` gives the field on the cursor's line a new value and writes it
+  to the file: a number, the name of a value, text, hex digits, or the values of an array.
+  It is one undo step in the file's window.
+  From Lisp (`~/.config/lvi/init.lisp`, `:lisp`), `defhexstruct` defines the same templates
+  and `read-hexstruct` returns what one reads as data:
+
+  ```lisp
+  (defhexstruct point (x :i16) (y :i16))
+  (defhexstruct shape
+    (tag (:char 4))
+    (n :u8)
+    (path (point n))          ; a count can be an earlier field
+    (kind :u8 :bits 3)        ; bit fields share a byte
+    (on :u8 :bits 1)
+    (name :cstr))
+
+  (read-hexstruct 'shape)     ; at the cursor; or :in a buffer or octets, :offset, :count
+  ;; => ((:tag . "SHP1") (:n . 3) (:path ((:x . 10) (:y . 20)) ...) (:kind . 5) ...)
+  ```
+
+  The buffer need not be in the hex view, so a hook can check a file's header as it opens.
+  `(read-hexstruct :auto)` reads whatever the file is recognised as, fields take `:enum`,
+  `:->` and `:~>`, and `define-hexmagic` registers a format.
+- Strings: `:strings` lists the strings in the buffer or selection with their offset,
+  encoding and length: ASCII, UTF-8 and little-endian UTF-16 by default. Arguments narrow
+  it: a minimum length (`:strings 8`), encodings (`ascii utf8 utf16 utf16be all`), `z` for
+  only strings followed by a zero, and `/pattern/` to keep those matching a regular
+  expression (`:strings 6 utf16 /\.dll$/`). As you move through the list the window below
+  shows each string in place, marked; `/` searches the list, Enter goes to the string and
+  `:q` puts the window back where it was.
+- Layout: `hexcols` (bytes a row, 0 fits the window), `hexgroup` (1, 2, 4, 8), `hexpara` (a
+  blank row every N rows), `hexdecimal`, `hexinspect`, `bigendian`, and `:hexorigin` to
+  start a row at the cursor so records line up after a header.
+- Also: `:bookmark name` and `:bookmarks`; `:pastehex`; `:xxdwrite` and `:xxdread`;
+  `:hexdiff file` compares two files side by side, with `]c` and `[c` between differences.
+  The comparison lines the files up again after inserted or deleted bytes, so only what
+  really differs is marked, and the two windows stay on corresponding bytes. After an edit
+  only the bytes around it are compared again.
+
+Switching views keeps unsaved changes and the undo history: a change made as text can be
+undone in the hex view and the other way round. One exception: in a large (lazily read)
+file, some changes made in the hex view can only be undone there, and the editor says so.
+A large file changes view without being read into memory: to bytes at once, to text by
+writing a private copy. `:help hexview` lists the keys.
+
+Changed text does not pile up in memory either. Once a buffer holds more than 16 million
+changed characters (`lvi::*spill-chars*`), they are written to a scratch file beside the
+private copy and read back on demand, across the whole undo history. `:%s` on every line of
+a 1 GB file therefore runs in bounded memory (it works through the file in batches), and
+undoing it is immediate. The price is disk: each such pass adds about the file's size to the
+scratch file until you quit. The copy, the scratch file and the swap file are created
+readable by you alone, and `:recover` checks a swap file against them before trusting it.
 
 Status line: `laststatus` 0 never, 1 when a REPL buffer exists as well (default), 2 always.
 `statusline` is a vim-style format: `%f %F %t %m %r %y %l %L %c %v %V %p %P %=`, `%%`, a width
@@ -246,10 +354,14 @@ evaluated in `lvi-user` and their printed value spliced in.
 | `src/rope.lisp` | Persistent AVL rope with cached char/newline counts |
 | `src/buffer.lisp` | Buffer, line/offset mapping, marks, Fenwick-tree tracker sets for `:g` |
 | `src/files.lisp` | Encoding, CRLF, atomic writes |
+| `src/filerope.lisp` | Large files: file-backed rope leaves over a private copy, and the scratch file |
 | `src/syntax.lisp` | Lisp lexer, per-buffer cache of line start states |
 | `src/editor.lisp` | Editor state, key sources (terminal, macros, mappings), change groups, undo, `U` |
 | `src/window.lisp`, `buffers.lisp` | Split windows, the buffer list, and their commands |
 | `src/history.lisp` | The history window (`q:`, `cedit`) |
+| `src/hexdata.lisp`, `hex.lisp`, `hexcmds.lisp` | The hex view: typed values and checksums, display and keys, ex commands |
+| `src/hexdiff.lisp`, `hexstruct.lisp`, `hexops.lisp` | Comparing files, `:struct` templates, operations on selected bytes |
+| `src/hexformats.lisp` | Templates for ELF, Mach-O, PNG, ZIP and gzip, and how `:struct auto` recognises them |
 | `src/remote.lisp` | `call-in-editor` queue for other threads |
 | `src/bindings.lisp` | Keymaps, `def*` macros, command parser, `motion->region` rules |
 | `src/motions.lisp`, `textobjects.lisp`, `operators.lisp`, `commands.lisp` | Normal mode |

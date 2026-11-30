@@ -72,6 +72,12 @@
 (defoption lispwords :type string :abbrev "lw"
   :default "defun,defmacro,defmethod,defgeneric,defvar,defparameter,defconstant,defstruct,defclass,deftype,define-condition,lambda,let,let*,flet,labels,macrolet,symbol-macrolet,when,unless,do,do*,dolist,dotimes,case,ecase,ccase,typecase,etypecase,ctypecase,handler-case,handler-bind,restart-case,unwind-protect,block,catch,progn,prog1,prog2,multiple-value-bind,destructuring-bind,eval-when,tagbody"
   :doc "Forms whose bodies = indents by 2 (plus any def* and with-* form).")
+(defoption hexcols :type (integer 0 256) :default 16 :doc "Bytes per row in a hex view (0: as many as fit).")
+(defoption hexgroup :type (integer 1 8) :default 1 :doc "Bytes per group in a hex view: 1, 2, 4 or 8.")
+(defoption hexpara :type (integer 0) :default 0 :doc "A blank row after every N rows in a hex view (0: none).")
+(defoption hexdecimal :default nil :doc "Show hex view offsets in decimal.")
+(defoption hexinspect :default t :doc "Show the inspector under a hex view.")
+(defoption bigendian :default nil :doc "Read and write multi-byte values big-endian in a hex view.")
 (defoption cedit :type string :default "<C-f>"
   :doc "Key that opens the history window from the : / ? line (empty: none).")
 (defoption hidden :default nil :abbrev "hid" :doc "Allow leaving a modified buffer without writing it.")

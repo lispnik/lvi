@@ -86,7 +86,7 @@
       (when (eq target (editor-buffer ed))
         (switch-to-buffer ed replacement)
         (setf (editor-alternate-buffer ed) nil))
-      (remove-buffer-swap target)
+      (discard-buffer-files target)
       (unregister-buffer ed target)
       (set-message ed "Buffer ~D deleted" (buffer-number target)))))
 

@@ -295,6 +295,9 @@ when the keys repeat SELF-KEYS (dd, cc, g~~)."
           ((and (motion-p b) (eq (motion-name b) 'next-line-start)
                 (history-buffer-p (editor-buffer ed)))
            (history-accept ed))
+          ((and (motion-p b) (eq (motion-name b) 'next-line-start)
+                (eq (buffer-kind (editor-buffer ed)) :hexlist))
+           (hexlist-accept ed))
           ((motion-p b)
            (move-by-motion ed b (cmd-count cmd) (cmd-char cmd)))
           ((command-p b)
@@ -305,8 +308,13 @@ when the keys repeat SELF-KEYS (dd, cc, g~~)."
              (setf (editor-last-command ed) cmd))))))
 
 (defun execute-next-command (ed)
-  (let ((cmd (read-normal-command ed)))
-    (when cmd (execute-cmd ed cmd))))
+  (if (buffer-hex (editor-buffer ed))
+      ;; A hex view has its own commands (hex.lisp).
+      (hex-execute-next ed)
+      (let ((cmd (read-normal-command ed)))
+        (when cmd (execute-cmd ed cmd))
+        ;; The window under a list of offsets shows the one the cursor is on.
+        (when (eq (buffer-kind (editor-buffer ed)) :hexlist) (hexlist-preview ed)))))
 
 (defun run-shorthand (ed cmd op-spec motion-spec)
   "Execute CMD as OP-SPEC applied to MOTION-SPEC (x = dl, D = d$, S = cc ...)."

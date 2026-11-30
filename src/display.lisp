@@ -11,12 +11,13 @@
 ;;; Attributes: 0 normal, 1 visual, 2 search match, 3 error, 4 filler (~ @), 5 line number,
 ;;; 6 status line, then syntax (see syntax.lisp): 7 comment, 8 string, 9 keyword,
 ;;; 10 special form, 11 defined name, 12 matching bracket; 13 the status line of a
-;;; window that is not current, and the bar between side-by-side windows
+;;; window that is not current, and the bar between side-by-side windows; 14 a
+;;; byte changed since the buffer was saved (hex.lisp)
 (defconstant +attr-inactive-status+ 13)
 
 (defparameter *attr-sgr*
   (vector "0" "0;7" "0;30;43" "0;97;41" "0;34" "0;33" "0;1;7"
-          "0;36" "0;32" "0;35" "0;1" "0;1;34" "0;30;46" "0;7")
+          "0;36" "0;32" "0;35" "0;1" "0;1;34" "0;30;46" "0;7" "0;1;31")
   "SGR parameters for each display attribute.")
 
 (defun repl-line-attrs (ed line string)
@@ -246,6 +247,7 @@ each character starts. Returns (values cells attrs starts)."
          (cmdline (editor-cmdline ed))
          (text (cond (cmdline (concatenate 'string (car cmdline) (cdr cmdline)))
                      ((editor-message ed))
+                     ((and (option :showmode) (hex-mode-text ed)))
                      ((and (option :showmode) (editor-recording ed) (eq (editor-mode ed) :normal))
                       (format nil "recording @~C" (editor-recording ed)))
                      ((option :showmode)
@@ -267,12 +269,15 @@ each character starts. Returns (values cells attrs starts)."
                  (dolist (c cl) (grid-put g row col c attr) (incf col)))))
     (let ((end col))
       (when (and (option :ruler) (not cmdline) (not (statusline-visible-p ed)))
-        (let* ((s (current-line-text ed))
+        (let* ((hex (buffer-hex (editor-buffer ed)))
+               (s (if hex "" (current-line-text ed)))
                (c (cursor-col ed))
-               (v (1+ (vcol-of s c)))
-               (ruler (if (/= v (1+ c))
+               (v (if hex 1 (1+ (vcol-of s c))))
+               (ruler (cond
+                        ((buffer-hex (editor-buffer ed)) (hex-ruler-text ed))
+                        (t (if (/= v (1+ c))
                           (format nil "~D,~D-~D" (1+ (cursor-line ed)) (if (zerop (length s)) 0 (1+ c)) v)
-                          (format nil "~D,~D" (1+ (cursor-line ed)) (if (zerop (length s)) 0 (1+ c)))))
+                          (format nil "~D,~D" (1+ (cursor-line ed)) (if (zerop (length s)) 0 (1+ c)))))))
                (start (- cols 18)))
           (when (and (> start (1+ end)) (> start 0))
             (loop for ch across ruler for i from start below cols do (grid-put g row i ch 0)))))
@@ -318,6 +323,8 @@ each character starts. Returns (values cells attrs starts)."
 (defun render-view (ed &key (message t) (current t))
   "Render the current window: its text and status line, and with MESSAGE the
 message line below. Returns (values grid cursor-row cursor-col)."
+  (when (buffer-hex (editor-buffer ed))
+    (return-from render-view (render-hex-view ed :message message :current current)))
   (scroll-to-cursor ed)
   (let* ((rows (editor-rows ed))
          (cols (editor-cols ed))

@@ -27,6 +27,7 @@
    #:execute-ex-line #:run-insert #:register-get #:register-store
    #:*operator-pending*
    #:in-editor #:call-in-editor
+   #:defhexstruct #:define-hexstruct #:read-hexstruct #:define-hexmagic
    #:defhook #:add-hook #:remove-hook #:run-hooks
    #:*statusline-function*))
 

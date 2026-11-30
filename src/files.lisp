@@ -141,12 +141,45 @@ A BINARY file keeps its carriage returns."
            (values (subseq s 0 (1- (length s))) (if crlf :crlf :lf) nil))
           (t (values s (if crlf :crlf :lf) t)))))
 
+(defun open-private-output (path)
+  "An octet output stream to a new file at PATH (a native namestring) that only
+the user can read. Anything already there is removed first, and the file is
+created exclusively, so a link planted at PATH is never written through."
+  (ignore-errors (sb-posix:unlink path))
+  (let ((fd (sb-posix:open path (logior sb-posix:o-wronly sb-posix:o-creat sb-posix:o-excl) #o600)))
+    (sb-sys:make-fd-stream fd :output t :element-type '(unsigned-byte 8) :buffering :full)))
+
+(defmacro with-private-output ((var path) &body body)
+  `(let ((,var (open-private-output ,path)))
+     (unwind-protect (progn ,@body)
+       (close ,var))))
+
+(defun file-size (path)
+  (ignore-errors (sb-posix:stat-size (sb-posix:stat (namestring path)))))
+
 (defun file-mtime (path)
   (ignore-errors (sb-posix:stat-mtime (sb-posix:stat (namestring path)))))
 
-(defun load-file-into-buffer (b path)
-  "Load PATH into B. Returns (values lines chars converted-p) or NIL for a new file."
-  (setf (buffer-pathname b) (pathname path))
+(defun load-file-into-buffer (b path &key bytes)
+  "Load PATH into B. Returns (values lines chars converted-p) or NIL for a new
+file. With BYTES the buffer becomes a hex view: one character for each byte."
+  (setf (buffer-pathname b) (pathname path)
+        (buffer-hex b) nil)
+  (when (and (probe-file path) (>= (or (file-size path) 0) (max 1 *lazy-file-bytes*)))
+    ;; A large file: read it lazily if a private copy can be made.
+    (multiple-value-bind (lines chars converted)
+        (handler-case (load-file-lazily b path :bytes bytes)
+          (error () nil))
+      (when lines
+        (return-from load-file-into-buffer (values lines chars converted)))))
+  (when bytes
+    (let ((octets (if (probe-file path)
+                      (read-file-octets path)
+                      (make-array 0 :element-type '(unsigned-byte 8)))))
+      (set-buffer-rope b (string-to-rope (bytes-to-chars octets)))
+      (set-byte-mode-flags b)
+      (setf (buffer-mtime b) (and (probe-file path) (file-mtime path)))
+      (return-from load-file-into-buffer (values (line-count b) (length octets) t))))
   (if (probe-file path)
       (multiple-value-bind (raw converted) (decode-text (read-file-octets path))
         (multiple-value-bind (text ending missing)
@@ -176,6 +209,12 @@ A BINARY file keeps its carriage returns."
 
 (defun write-octets-atomically (path octets)
   "Write OCTETS to PATH via a temporary file and rename, unless PATH is a link."
+  (call-writing-atomically path (lambda (out) (write-sequence octets out)))
+  (length octets))
+
+(defun call-writing-atomically (path writer)
+  "Call WRITER with an octet stream whose contents become PATH: via a
+temporary file and rename, unless PATH is a link."
   (let* ((path (merge-pathnames path))
          (name (namestring path))
          (stat (ignore-errors (sb-posix:lstat name)))
@@ -184,7 +223,7 @@ A BINARY file keeps its carriage returns."
     (flet ((write-to (target)
              (with-open-file (out target :direction :output :element-type '(unsigned-byte 8)
                                          :if-exists :supersede :if-does-not-exist :create)
-               (write-sequence octets out)
+               (funcall writer out)
                (finish-output out)
                (ignore-errors (sb-posix:fsync (sb-sys:fd-stream-fd out))))))
       (if (or in-place (not stat))
@@ -197,11 +236,29 @@ A BINARY file keeps its carriage returns."
             (handler-bind ((error (lambda (e) (declare (ignore e)) (ignore-errors (delete-file tmp)))))
               (write-to tmp)
               (ignore-errors (sb-posix:chmod tmp (logand (sb-posix:stat-mode stat) #o7777)))
-              (sb-posix:rename tmp name)))))
-    (length octets)))
+              (sb-posix:rename tmp name)))))))
+
+(defun write-buffer-streamed (b path)
+  "Write all of B to PATH leaf by leaf, without building its text. Returns the bytes written."
+  (let ((bytes 0)
+        (crlf (eq (buffer-line-ending b) :crlf)))
+    (call-writing-atomically
+     path
+     (lambda (out)
+       (setf bytes (write-rope-octets (buffer-text b) out crlf))
+       ;; The final newline, as LINES-FILE-TEXT decides it.
+       (unless (or (zerop (buffer-length b))
+                   (and (buffer-missing-eol b) (or (buffer-binary b) (not (option :fixeol)))))
+         (let ((sep (if crlf #(13 10) #(10))))
+           (write-sequence sep out)
+           (incf bytes (length sep))))))
+    bytes))
 
 (defun write-buffer-lines (b path l1 l2 &key append whole)
   "Write lines L1..L2 of B to PATH. Returns (values lines bytes)."
+  (when (and whole (not append) (buffer-sources b))
+    (let ((bytes (write-buffer-streamed b path)))
+      (return-from write-buffer-lines (values (if (zerop bytes) 0 (1+ (- l2 l1))) bytes))))
   (let* ((text (lines-file-text b l1 l2 :whole whole))
          (octets (encode-string text)))
     (if append
