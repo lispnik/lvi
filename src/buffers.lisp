@@ -58,7 +58,7 @@ is hidden, + one with unsaved changes."
       (check-can-abandon ed inv)
       (show-file-buffer ed target))))
 
-(defex "buffer" (:abbrev "b" :args "[number | name]" :range :none :bang t) (ed inv)
+(defex "buffer" (:complete :buffer :abbrev "b" :args "[number | name]" :range :none :bang t) (ed inv)
   "Show a buffer in this window, by its number or part of its name.
 Without an argument it shows this buffer's name and state, as ^G does. ! leaves a buffer
 with unsaved changes hidden."
@@ -83,7 +83,7 @@ with unsaved changes hidden."
 (defun new-empty-buffer (ed)
   (register-buffer ed (make-buffer)))
 
-(defex "bdelete" (:abbrev "bd" :args "[number | name]" :range :none :bang t) (ed inv)
+(defex "bdelete" (:complete :buffer :abbrev "bd" :args "[number | name]" :range :none :bang t) (ed inv)
   "Take a buffer out of the list: the current one, or one named by number or name.
 Refused while it has unsaved changes; ! discards them."
   (let* ((arg (trim-blanks (exinv-args inv)))
@@ -120,20 +120,20 @@ Refused while it has unsaved changes; ! discards them."
         (close-window ed)
         (error e)))))
 
-(defex "split" (:abbrev "sp" :args "[file]" :range :none) (ed inv)
+(defex "split" (:complete :file :abbrev "sp" :args "[file]" :range :none) (ed inv)
   "Split the window in two, one above the other (^W s); with a name, show that file in the new one."
   (split-and-edit ed inv :stacked))
-(defex "vsplit" (:abbrev "vs" :args "[file]" :range :none) (ed inv)
+(defex "vsplit" (:complete :file :abbrev "vs" :args "[file]" :range :none) (ed inv)
   "Split the window in two, side by side (^W v); with a name, show that file in the new one."
   (split-and-edit ed inv :side))
-(defex "new" (:args "[file]" :range :none) (ed inv)
+(defex "new" (:complete :file :args "[file]" :range :none) (ed inv)
   "Split the window and start an empty buffer in the new one (^W n)."
   (split-and-edit ed inv :stacked :new t))
-(defex "vnew" (:abbrev "vne" :args "[file]" :range :none) (ed inv)
+(defex "vnew" (:complete :file :abbrev "vne" :args "[file]" :range :none) (ed inv)
   "Split the window side by side and start an empty buffer in the new one."
   (split-and-edit ed inv :side :new t))
 
-(defex "sbuffer" (:abbrev "sb" :args "number | name" :range :none) (ed inv)
+(defex "sbuffer" (:complete :buffer :abbrev "sb" :args "number | name" :range :none) (ed inv)
   "Split the window and show a buffer, named by number or name, in the new one."
   (let ((target (find-buffer-by-argument ed (trim-blanks (exinv-args inv)))))
     (split-window ed :stacked)

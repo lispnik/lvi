@@ -500,7 +500,7 @@ below shows the string under the cursor in place; Enter goes to it."
       (loop for i from 0 below (length digits) by 2
             collect (parse-integer digits :start i :end (+ i 2) :radix 16)))))
 
-(defex "yankas" (:abbrev "yanka" :args "c | hex | base64 | xxd" :range :none) (ed inv)
+(defex "yankas" (:complete '("c" "hex" "base64" "xxd") :abbrev "yanka" :args "c | hex | base64 | xxd" :range :none) (ed inv)
   "Hex view: copy the selection or the buffer into a register as text: c, hex, base64 or xxd."
   (let* ((b (require-hex ed))
          (format (string-downcase (trim-blanks (exinv-args inv)))))
@@ -550,7 +550,7 @@ below shows the string under the cursor in place; Enter goes to it."
         (map-buffer-octets b s e (lambda (octets) (write-sequence octets out))))
       (set-message ed "\"~A\" ~D byte~:P written" name (- e s)))))
 
-(defex "xxdwrite" (:abbrev "xxdw" :args "file" :range :none) (ed inv)
+(defex "xxdwrite" (:complete :file :abbrev "xxdw" :args "file" :range :none) (ed inv)
   "Hex view: write the selection or the buffer to a file as an xxd dump."
   (let ((b (require-hex ed))
         (name (or (file-arg ed (exinv-args inv)) (ex-error "No file name"))))
@@ -562,7 +562,7 @@ below shows the string under the cursor in place; Enter goes to it."
                    (write-line line out))))
       (set-message ed "\"~A\" ~D byte~:P written as an xxd dump" name (- e s)))))
 
-(defex "xxdread" (:abbrev "xxdr" :args "file" :range :none) (ed inv)
+(defex "xxdread" (:complete :file :abbrev "xxdr" :args "file" :range :none) (ed inv)
   "Hex view: insert the bytes of an xxd dump, read from a file, at the cursor."
   (let* ((b (require-hex ed))
          (name (or (file-arg ed (exinv-args inv)) (ex-error "No file name")))

@@ -182,7 +182,7 @@ are skipped; the URL-safe alphabet is taken too."
           ((string= arg "hex") :hex)
           (t (ex-error "Usage: ~A base64 | hex, over a selection (v)" usage)))))
 
-(defex "encode" (:args "base64 | hex" :range :none) (ed inv)
+(defex "encode" (:complete '("base64" "hex") :args "base64 | hex" :range :none) (ed inv)
   "Hex view: replace the selection with its base64 or hex text; its length changes."
   (let ((kind (encoding-argument inv "encode")))
     (replace-selection ed (format nil "encoded as ~(~A~)" kind)
@@ -192,7 +192,7 @@ are skipped; the URL-safe alphabet is taken too."
                               (base64-encode octets)
                               (format nil "~{~(~2,'0x~)~}" (coerce octets 'list))))))))
 
-(defex "decode" (:args "base64 | hex" :range :none) (ed inv)
+(defex "decode" (:complete '("base64" "hex") :args "base64 | hex" :range :none) (ed inv)
   "Hex view: replace selected base64 or hex text with the bytes it stands for."
   (let ((kind (encoding-argument inv "decode")))
     (replace-selection ed (format nil "decoded from ~(~A~)" kind)

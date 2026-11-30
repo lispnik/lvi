@@ -239,7 +239,7 @@ removes one."
              (set-message ed "Template ~A defined: :struct ~A reads it at the cursor"
                           (aref regs 0) (aref regs 0))))))
 
-(defex "structload" (:abbrev "structl" :args "[file]" :range :none) (ed inv)
+(defex "structload" (:complete :file :abbrev "structl" :args "[file]" :range :none) (ed inv)
   "Read :struct templates from a file, written as  struct NAME { TYPE NAME, ... }.
 Without a file, ~/.lvi-structs. That file and ./.lvi-structs are read without
 asking the first time a template is needed."

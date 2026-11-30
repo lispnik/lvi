@@ -412,7 +412,7 @@ form, then a tags file beside the file or in the working directory. ^T or
                             (show-match-list ed))))))
                :package (buffer-package ed))))
 
-(defex "xref" (:abbrev "xr" :args "[kind] [name]" :range :none) (ed inv)
+(defex "xref" (:complete '("calls" "callees" "references" "binds" "sets" "macroexpands" "specializes") :abbrev "xr" :args "[kind] [name]" :range :none) (ed inv)
   "List where a Lisp name is used, as the connected Lisp knows it.
 A kind, then a name (else the symbol under the cursor): calls (the default:
 who calls it), callees, references, binds, sets, macroexpands, specializes.

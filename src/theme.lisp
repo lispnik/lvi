@@ -454,7 +454,7 @@ For low vision, a poor screen or a bright room."
                         (t (ex-error "Not understood: ~A  (fg=COLOUR bg=COLOUR bold italic underline reverse, or NONE)"
                                      word)))))))
 
-(defex "colorscheme" (:abbrev "colo" :args "[name]" :range :none) (ed inv)
+(defex "colorscheme" (:complete :theme :abbrev "colo" :args "[name]" :range :none) (ed inv)
   "Draw the screen with a colour theme; without a name, say which is in use and list them.
 What :highlight changed is forgotten. A theme with colours the terminal lacks
 is drawn with the nearest it has ('termcolors'). To start with a theme, put
@@ -469,7 +469,7 @@ colorscheme NAME in ~/.exrc. :help themes describes each one."
                (setf (editor-redraw-full ed) t)
                (set-message ed "Theme ~A, drawn with ~D colours" *theme* (colour-depth))))))
 
-(defex "highlight" (:abbrev "hi" :args "[face [fg=COLOUR] [bg=COLOUR] [bold] [italic] [underline] [reverse] | face NONE]"
+(defex "highlight" (:complete 'complete-highlight :abbrev "hi" :args "[face [fg=COLOUR] [bg=COLOUR] [bold] [italic] [underline] [reverse] | face NONE]"
                     :range :none) (ed inv)
   "Show how each kind of text is drawn, or change one of them on top of the theme.
 :highlight alone lists the faces; :highlight comment shows one. With more, the

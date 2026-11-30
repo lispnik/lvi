@@ -106,7 +106,7 @@ so that what it defines is already here."
   (let ((program sb-ext:*runtime-pathname*))
     (and program (probe-file path) (ignore-errors (same-file-p path program)))))
 
-(defex "saveimage" (:abbrev "savei" :args "file" :range :none :bang t) (ed inv)
+(defex "saveimage" (:complete :file :abbrev "savei" :args "file" :range :none :bang t) (ed inv)
   "Write the editor as it is now as a new program.
 The program starts as lvi does, with everything init.lisp, :lisp and :source
 have defined already in place, and reads init.lisp again only if it has

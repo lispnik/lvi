@@ -87,6 +87,17 @@ will find. If no line the command changes is in the window, the window goes to t
 Nothing changes until Enter; `<Esc>` leaves the window where it was. A command line that a
 macro or mapping types is not previewed, nor is one in a file too large to hold in memory.
 
+Completion on the `:` line: Tab completes the word being typed, and Tab again goes on to
+the next candidate (`^P` back; after the last comes what was typed). The candidates still
+to come are shown after the line. The word is the name of an ex command (`:colo<Tab>`,
+after a range too), or an argument of one: a file name for `:e :w :r :split :source :cd`
+and the like (a directory gets its slash, so Tab goes on into it), an option for `:set`
+(with `no` and `inv`), a theme for `:colorscheme`, a face and then `fg=` `bg=` and colours
+for `:highlight`, a loaded file for `:b`, a topic for `:help`, an event for `:autocmd`,
+and the fixed words of commands such as `:yankas` and `:xref`. A command says what its
+arguments are in its definition (`:complete` in `defex`), so your own commands complete
+too. On the `/` and `?` lines Tab is a tab.
+
 Help: the editor documents itself. Whatever adds something you can do must say what it
 does: every key in every mode, every ex command, option and hook carries a documentation
 string in its definition, and a definition without one is refused (see "Extending").
@@ -489,7 +500,8 @@ under the entry in `:help`.
                 (motion-failed))
             0)))
 
-;; An ex command. (:args "[file]" would be what :help shows after its name.)
+;; An ex command. (:args "[file]" would be what :help shows after its name, and
+;; :complete :file, or a list of words, what Tab completes after it.)
 (defex "wc" (:range :none) (ed inv)
   "Show how many characters the buffer holds."
   (set-message ed "~D characters" (buffer-length (editor-buffer ed))))
@@ -573,6 +585,7 @@ evaluated in `lvi-user` and their printed value spliced in.
 | `src/sform.lisp` | `:sgrep` and `:sreplace`: Lisp forms matched and rewritten by shape |
 | `src/preview.lisp` | What `:s`, `:g`, `/` and `?` will do, shown while they are typed |
 | `src/theme.lisp` | Faces, colour themes, `:colorscheme` and `:highlight` |
+| `src/cmdcomplete.lisp` | Tab on the `:` line: command names and their arguments |
 | `src/regex.lisp`, `search.lisp` | vi patterns translated to cl-ppcre, line-wise search |
 | `src/ex-parse.lisp`, `ex-commands.lisp` | Ex language |
 | `src/hooks.lisp` | `defhook`, `:autocmd`, `:execute` |

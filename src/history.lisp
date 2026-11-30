@@ -59,7 +59,7 @@
                (set-jump-mark ed)
                (set-cursor ed l c)))))))
 
-(defex "history" (:abbrev "his" :args "[: / ?]" :range :none) (ed inv)
+(defex "history" (:complete '(":" "/" "?") :abbrev "his" :args "[: / ?]" :range :none) (ed inv)
   "Open the history window on the ex commands entered, or with / or ? on the searches.
 It is an ordinary buffer, oldest line first. Enter in normal mode closes it
 and runs the line under the cursor; :q closes it and runs nothing. q: q/ and

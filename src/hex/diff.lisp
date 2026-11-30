@@ -361,7 +361,7 @@ compared with. NIL if B is not being compared."
       (dolist (x (list (hexdiff-a d) (hexdiff-b d)))
         (setf (buffer-hex-diff x) nil (buffer-hex-peer x) nil)))))
 
-(defex "hexdiff" (:args "file" :range :none :bang t) (ed inv)
+(defex "hexdiff" (:complete :file :args "file" :range :none :bang t) (ed inv)
   "Hex view: compare the buffer with a file, in two windows side by side.
 The files are lined up again after bytes that one has and the other lacks, so
 only what differs is marked. ]c and [c go to the next and previous difference,

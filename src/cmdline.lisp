@@ -46,13 +46,18 @@
                     (cancel-silently))
                    (t
                     (let ((command (keymap-lookup *cmdline-map* (list k))))
+                      ;; Any key but a completing one ends the round of completions.
+                      (unless (and command (member (cmdline-command-name command)
+                                                   '(cmdline-complete cmdline-complete-next cmdline-complete-previous)))
+                        (cancel-completion ed state))
                       (cond (command (funcall (cmdline-command-fn command) ed state))
                             ((characterp k) (vector-push-extend k text))))))
              ;; Only for a line that is being typed: a macro's is not looked at.
              (when (and (find kind ":/?") (notany #'source-has-keys (editor-sources ed)))
                (update-preview ed prompt (coerce text 'simple-string)))))
       (end-preview ed)
-      (setf (editor-cmdline ed) nil))))
+      (setf (editor-cmdline ed) nil
+            (editor-cmdline-hint ed) nil))))
 
 ;;; The keys of the command line
 

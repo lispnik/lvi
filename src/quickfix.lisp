@@ -95,7 +95,7 @@ string, and its exit code. The editor waits; ^C ends the program."
         (jump-to-match ed 0 :push t)
         (unless (rest locs) (set-message ed "~A (the only one)" (loc-label (first locs)))))))
 
-(defex "grep" (:abbrev "gr" :args "pattern [file ...]" :range :none :bang t :bar nil) (ed inv)
+(defex "grep" (:complete :file :abbrev "gr" :args "pattern [file ...]" :range :none :bang t :bar nil) (ed inv)
   "Run 'grepprg' with the arguments and go to the first place it finds; ! lists the places.
 Lines of its output that read file:line:text or file:line:column:text become
 the match list. A % alone in the arguments is the current file. ^C stops the
@@ -114,7 +114,7 @@ program."
                  (ex-error "~A" (first (shell-output-lines output))))
                 (t (ex-error "No match: ~A" args))))))))
 
-(defex "make" (:abbrev "mak" :args "[arguments]" :range :none :bang t :bar nil) (ed inv)
+(defex "make" (:complete :file :abbrev "mak" :args "[arguments]" :range :none :bang t :bar nil) (ed inv)
   "Run 'makeprg' with the arguments and go to the first place its output names; ! lists them.
 Lines of its output that read file:line:text become the match list, as for
 :grep. ^C stops the program."

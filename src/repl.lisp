@@ -581,7 +581,7 @@ running editor."
       (if (zerop (exinv-naddr inv)) (toplevel-form-region ed) (values (exinv-line1 inv) (exinv-line2 inv)))
     (eval-string-remote ed (lines-text (editor-buffer ed) l1 l2))))
 
-(defex "load" (:args "[file]" :range :none) (ed inv)
+(defex "load" (:complete :file :args "[file]" :range :none) (ed inv)
   "Load the buffer's file, or a file named, in the connected Lisp."
   (let* ((conn (require-connection ed))
          (b (editor-buffer ed))

@@ -13,6 +13,7 @@
 (defstruct excmd
   name abbrev fn
   (args "")          ; what follows the name, for :help: "[file]"
+  complete           ; what Tab completes its arguments as (cmdcomplete.lisp)
   doc
   (range :lines)     ; :none :line :lines
   bang               ; accepts !
@@ -32,13 +33,15 @@
                 (list def)))
   (excmd-name def))
 
-(defmacro defex (name (&key abbrev (args "") (range :lines) bang (bar t) zero (default :current))
+(defmacro defex (name (&key abbrev (args "") complete (range :lines) bang (bar t) zero (default :current))
                  (ed inv) &body body)
   "Define ex command NAME (a string). ABBREV is the shortest accepted prefix
-and ARGS what :help shows after the name. BODY begins with a documentation
-string and can leave early with (return-from ex ...)."
+and ARGS what :help shows after the name. COMPLETE says what Tab completes its
+arguments as: :file :option :theme :face :buffer :help :event, a list of
+words, or a function of the editor, the word and the words before it. BODY
+begins with a documentation string and can leave early with (return-from ex ...)."
   (multiple-value-bind (doc body) (take-docstring (format nil "The ex command ~A" name) body)
-    `(register-ex (make-excmd :name ,name :abbrev ,(or abbrev name) :args ,args :doc ,doc
+    `(register-ex (make-excmd :name ,name :abbrev ,(or abbrev name) :args ,args :complete ,complete :doc ,doc
                               :range ,range :bang ,bang :bar ,bar :zero ,zero :default ,default
                               :fn (lambda (,ed ,inv) (declare (ignorable ,ed ,inv)) (block ex ,@body))))))
 

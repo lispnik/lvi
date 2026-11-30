@@ -358,7 +358,7 @@ COLUMN and filled to the width of the help. A blank line in it begins a new para
     (set-cursor ed line 0)
     (set-message ed "~:[Help for ~A~;lvi help~*~]: ^^ returns to your file" (string= topic "") topic)))
 
-(defex "help" (:abbrev "h" :args "[topic]" :range :none :bar nil) (ed inv)
+(defex "help" (:complete :help :abbrev "h" :args "[topic]" :range :none :bar nil) (ed inv)
   "Open the help; a topic is an ex command, a key, an option or a section.
 :help :s, :help dd, :help ^], :help tabstop, :help options. The keys of other
 modes take a prefix: v_o (visual), i_^N (insert), c_^W (command line), hex_ge

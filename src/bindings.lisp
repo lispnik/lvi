@@ -129,7 +129,8 @@ Return :stay to remain in visual mode."
   text             ; the line: a string with a fill pointer
   prompt
   history          ; earlier lines of this kind, newest first
-  (hpos -1))       ; which of them is shown, or -1
+  (hpos -1)        ; which of them is shown, or -1
+  completion)      ; the round of completions Tab is going through, if any
 
 (defmacro definsert (name keys (ed state) &body body)
   "Define an insert-mode key. KEYS are key notations, or forms that make a list

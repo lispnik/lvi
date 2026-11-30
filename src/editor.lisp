@@ -27,6 +27,8 @@
    (message-error :initform nil :accessor editor-message-error)
    (long-message :initform '() :accessor editor-long-message)
    (cmdline :initform nil :accessor editor-cmdline)
+   (cmdline-hint :initform nil :accessor editor-cmdline-hint
+                 :documentation "Shown after the command line: the completions still to come.")
    (confirm-match :initform nil :accessor editor-confirm-match)
    (preview :initform nil :accessor editor-preview
             :documentation "What the command line being typed would do, for the display (preview.lisp).")

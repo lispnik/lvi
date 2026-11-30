@@ -186,7 +186,7 @@
              (run-hooks ed :buf-write-post))))))
     (when quit-after (quit-editor ed))))
 
-(defex "write" (:abbrev "w" :args "[file] | >>file | !cmd" :bang t :bar nil :default :all) (ed inv)
+(defex "write" (:complete :file :abbrev "w" :args "[file] | >>file | !cmd" :bang t :bar nil :default :all) (ed inv)
   "Write the buffer, or the lines of a range, to its file or to another.
 :w >>file adds the lines to the end of a file, and :w !cmd gives them to a
 shell command as its input. The file is replaced in one step and keeps its
@@ -195,7 +195,7 @@ would refuse. Writing the whole buffer to its own file removes its swap file
 and, with 'undofile', saves its undo history beside it."
   (write-command ed inv))
 
-(defex "wq" (:abbrev "wq" :args "[file]" :bang t :default :all) (ed inv)
+(defex "wq" (:complete :file :abbrev "wq" :args "[file]" :bang t :default :all) (ed inv)
   "Write the buffer, then close the window or quit."
   (write-command ed inv)
   (execute-ex-line ed (if (exinv-bang inv) "q!" "q") :record nil))
@@ -211,7 +211,7 @@ and, with 'undofile', saves its undo history beside it."
   (write-all-buffers ed)
   (quit-editor ed))
 
-(defex "xit" (:abbrev "x" :args "[file]" :bang t :default :all) (ed inv)
+(defex "xit" (:complete :file :abbrev "x" :args "[file]" :bang t :default :all) (ed inv)
   "Write the buffer if it has changed, then close the window or quit (ZZ)."
   (when (or (buffer-modified-p (editor-buffer ed)) (plusp (length (exinv-args inv))))
     (write-command ed inv))
@@ -258,7 +258,7 @@ visited. ! discards the changes."
     (or (find-if (lambda (b) (and (not (eq b cur)) (buffer-modified-p b))) (file-buffers ed))
         (and alt (not (eq alt cur)) (file-buffer-p alt) (buffer-modified-p alt) alt))))
 
-(defex "edit" (:abbrev "e" :args "[file | #]" :range :none :bang t) (ed inv)
+(defex "edit" (:complete :file :abbrev "e" :args "[file | #]" :range :none :bang t) (ed inv)
   "Show a file in this window, loading it if no buffer holds it yet.
 A file that is already loaded keeps its cursor and undo history. # is the
 alternate file, the one shown before this (^^). :e! reads the current file
@@ -289,7 +289,7 @@ another window shows it or 'hidden' is set."
            (check-can-abandon ed inv)
            (edit-file ed name :discard (exinv-bang inv))))))
 
-(defex "file" (:abbrev "f" :args "[name]" :range :none) (ed inv)
+(defex "file" (:complete :file :abbrev "f" :args "[name]" :range :none) (ed inv)
   "Show the file's name, length and whether it is modified (^G); with a name, rename the buffer."
   (let ((name (file-arg ed (exinv-args inv))))
     (when name
@@ -342,7 +342,7 @@ another window shows it or 'hidden' is set."
         collect (let ((j (or (position-if #'blankp string :start i) n)))
                   (prog1 (subseq string i j) (setf i j)))))
 
-(defex "read" (:abbrev "r" :args "file | !cmd" :zero t :bar nil) (ed inv)
+(defex "read" (:complete :file :abbrev "r" :args "file | !cmd" :zero t :bar nil) (ed inv)
   "Insert a file, or the output of a shell command (:r !cmd), below the line.
 :0r inserts above the first line."
   (let* ((args (exinv-args inv))
@@ -363,7 +363,7 @@ another window shows it or 'hidden' is set."
                         (concatenate 'string (string #\Newline) text)))
     (goto-line-first-nonblank ed (1+ after))))
 
-(defex "cd" (:args "[dir]" :range :none) (ed inv)
+(defex "cd" (:complete :file :args "[dir]" :range :none) (ed inv)
   "Change the working directory; without a name, to your home directory."
   (let* ((args (trim-blanks (exinv-args inv)))
          (dir (if (string= args "") (namestring (user-homedir-pathname)) (expand-tilde args))))
@@ -973,7 +973,7 @@ keys. ! types them without your mappings."
     (when any (push (get-output-stream-string cur) out))
     (nreverse out)))
 
-(defex "set" (:abbrev "se" :args "[all | option ...]" :range :none) (ed inv)
+(defex "set" (:complete :option :abbrev "se" :args "[all | option ...]" :range :none) (ed inv)
   "Show or change options.
 :set alone shows those that differ from their defaults, :set all every one.
 opt turns an option on and noopt off; invopt or opt! turns it over; opt? shows
@@ -1045,7 +1045,7 @@ mapped in turn; :noremap prevents that. ! is for insert mode."
 
 ;;; Recovery
 
-(defex "recover" (:abbrev "rec" :args "[file]" :range :none :bang t) (ed inv)
+(defex "recover" (:complete :file :abbrev "rec" :args "[file]" :range :none :bang t) (ed inv)
   "Restore the buffer from the swap file an earlier session left for its file.
 A swap file is written after 200 changes or 4 seconds without a key, and
 when the editor is killed. With a file name, that file is edited first.
@@ -1098,7 +1098,7 @@ The word is replaced when a character that is not part of a word follows it.
 
 ;;; Shell, sourcing, misc
 
-(defex "!" (:args "command" :bar nil :zero nil) (ed inv)
+(defex "!" (:complete :file :args "command" :bar nil :zero nil) (ed inv)
   "Run a shell command; with a range, replace the lines with what it makes of them.
 In the command % is the file's name, # the alternate file's, and ! the last
 command run; a backslash before one of them keeps it as it is."
@@ -1127,7 +1127,7 @@ command run; a backslash before one of them keeps it as it is."
                (unless (or (string= s "") (char= (char s 0) #\"))
                  (execute-ex-line ed s :record nil))))))
 
-(defex "source" (:abbrev "so" :args "file" :range :none) (ed inv)
+(defex "source" (:complete :file :abbrev "so" :args "file" :range :none) (ed inv)
   "Run the ex commands in a file, one to a line.
 A line that begins with a double quote is a comment."
   (let ((path (file-arg ed (exinv-args inv))))

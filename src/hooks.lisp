@@ -93,7 +93,7 @@ matches a glob."
 (defun autocmd-name (event pattern command)
   (list :autocmd event pattern command))
 
-(defex "autocmd" (:abbrev "au" :args "[Event [pattern command]]" :range :none :bang t :bar nil) (ed inv)
+(defex "autocmd" (:complete :event :abbrev "au" :args "[Event [pattern command]]" :range :none :bang t :bar nil) (ed inv)
   "Run an ex command whenever an event happens to a file that matches a pattern.
 :autocmd Event pattern command adds one, as in :autocmd BufWritePre *.lisp
 %s/\\s\\+$//e. The pattern is a glob on the file name; several are separated by
