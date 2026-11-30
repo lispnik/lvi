@@ -30,7 +30,7 @@
    #:in-editor #:call-in-editor
    #:defhexstruct #:define-hexstruct #:read-hexstruct #:define-hexmagic
    #:defhook #:add-hook #:remove-hook #:run-hooks
-   #:defface #:deftheme #:set-theme
+   #:defface #:deftheme #:set-theme #:defarg
    #:*statusline-function*))
 
 (defpackage #:lvi-user

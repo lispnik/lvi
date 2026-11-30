@@ -135,6 +135,22 @@ Lines of its output that read file:line:text become the match list, as for
                (show-lines ed (append (last lines 20)
                                       (list (format nil "[~A: exit ~D]" command code))))))))))
 
+(defun load-error-file (ed name &key list)
+  "Make the places the file NAME names the match list and go to the first, or with LIST show them."
+  (let* ((path (expand-tilde name))
+         (text (handler-case (decode-text (read-file-octets path))
+                 (error () (vi-error "~A: cannot be read" name))))
+         (locs (output-locations text)))
+    (unless locs (vi-error "~A names no place in a file that exists" name))
+    (show-locations ed locs (format nil "~A  (~D place~:P)" name (length locs)) list)))
+
+(defex "cfile" (:complete :file :abbrev "cf" :args "file" :range :none :bang t) (ed inv)
+  "Read compiler or grep output from a file and go to the first place it names; ! lists the places.
+Lines that read file:line:text or file:line:column:text become the match
+list, as for :grep and :make. lvi -q file does this at startup."
+  (load-error-file ed (or (file-arg ed (exinv-args inv)) (ex-error "Usage: cfile[!] FILE"))
+                   :list (exinv-bang inv)))
+
 ;;; The names vi users know for stepping through such a list
 
 (defex "cnext" (:abbrev "cn" :range :none) (ed inv)

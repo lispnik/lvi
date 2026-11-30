@@ -90,6 +90,8 @@
       (loop for keys being the hash-keys of (lvi::keymap-table map)
             do (is (search (lvi::keys-string keys) text))))
     (is (search "BufWritePre" text))
+    (dolist (arg lvi::*args*)
+      (is (search (lvi::doc-summary (lvi::arg-doc arg)) text)))
     (is (search "--swank" text))))
 
 (test help-topics

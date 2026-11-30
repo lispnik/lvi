@@ -25,11 +25,32 @@ into the executable. From a REPL: `(asdf:load-system :lvi)` and
 ## Running
 
 ```
-lvi [+N | + | +/pattern] [-c cmd] [-R] [-r] [-u exrc|NONE] [--swank [PORT]] [file ...]
+lvi [options] [file ...]
 ```
 
-`-r` alone lists swap files; `-r file` recovers one. `--swank` starts a Swank
-server inside the editor.
+| Option | |
+|---|---|
+| `+N`, `+`, `+/pattern`, `+cmd` | start at line N, at the last line, at a match, or with an ex command |
+| `-c cmd` | run an ex command once the first file is loaded |
+| `-t tag` | start at the definition of a name, as `:tag` does |
+| `-q file` | read compiler or grep output from a file and start at the first place it names (`:cfile`) |
+| `-o`, `-O` | a window for each file, one above the other or side by side |
+| `-` | read the text from standard input: `git diff \| lvi -` |
+| `-R` | read only |
+| `-b` | open the first file in the hex view |
+| `-n` | keep no swap file |
+| `-r` | list swap files; with a file, recover it |
+| `-u file` | read ex commands from a file instead of `~/.exrc` (`NONE` for no startup file) |
+| `--clean` | read no startup file |
+| `--follow` | follow the first file as it grows, like `tail -f` |
+| `--theme name` | use a colour theme for this run |
+| `--swank [port]` | start a Swank server inside the editor |
+| `--`, `--version`, `-h`, `--help` | end of options; version; this list |
+
+A long option's value can also be written `--theme=dark`. An argument that begins with
+`-` and is not an option is refused; put `--` before a file with such a name.
+`lvi --help` and the STARTUP section of `:help` are written from the options'
+own documentation (`defarg` in `src/args.lisp`), which each must have.
 
 Startup reads `$EXINIT` or `~/.exrc` (ex commands), then
 `~/.config/lvi/init.lisp` (Lisp, in package `lvi-user`).
@@ -68,7 +89,7 @@ Ex: addresses `N . $ 'x /re/ ?re? \/ +N -N` with `,` `;` `%`; commands
 `w wq x q qa e r f n prev rew args cd pwd d y pu m co t j > < k mark u redo p nu # l =`,
 `s & ~ g v normal set map noremap imap inoremap nnoremap unmap ab una ! sh so noh registers
 marks suspend version lisp execute autocmd recover discard preserve tag pop tnext tprevious
-tselect xref grep make cnext cprevious cfirst clast cc clist copen ls buffer bnext bprevious bdelete sbuffer split vsplit new vnew close only
+tselect xref grep make cfile cnext cprevious cfirst clast cc clist copen ls buffer bnext bprevious bdelete sbuffer split vsplit new vnew close only
 earlier later undolist undodiff follow filter sgrep sreplace saveimage colorscheme highlight key`, plus the Lisp commands under "REPL". `:s` supports `& \0-\9 \u \l \U \L \E \r ~` and flags `g c i I n e &`
 with a count; `:g` uses two passes with line marks, so `:g/x/m0` and `:g/x/d` are correct,
 and undoes in one step.
@@ -466,7 +487,8 @@ waiting.
   `file:line:text` or `file:line:column:text` become the same list of matches: the cursor
   goes to the first, `:cnext` `:cprevious` `:cfirst` `:clast` `:cc N` move through them, and
   `:clist` (or `:grep!`, `:make!`) opens the list buffer. A `%` on its own in the arguments
-  is the current file. `^C` stops the program.
+  is the current file. `^C` stops the program. `:cfile file` (and `lvi -q file`) reads such
+  output from a file instead.
 - `:xref [kind] [name]` asks the connected Lisp for cross references and opens the list
   buffer. Kinds: `calls` (the default: who calls it), `callees`, `references`, `binds`,
   `sets`, `macroexpands`, `specializes`. The name defaults to the symbol under the cursor.
@@ -586,6 +608,7 @@ evaluated in `lvi-user` and their printed value spliced in.
 | `src/preview.lisp` | What `:s`, `:g`, `/` and `?` will do, shown while they are typed |
 | `src/theme.lisp` | Faces, colour themes, `:colorscheme` and `:highlight` |
 | `src/cmdcomplete.lisp` | Tab on the `:` line: command names and their arguments |
+| `src/args.lisp` | The command line options (`defarg`), `--help` |
 | `src/regex.lisp`, `search.lisp` | vi patterns translated to cl-ppcre, line-wise search |
 | `src/ex-parse.lisp`, `ex-commands.lisp` | Ex language |
 | `src/hooks.lisp` | `defhook`, `:autocmd`, `:execute` |

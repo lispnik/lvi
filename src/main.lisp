@@ -5,46 +5,6 @@
 
 (in-package #:lvi)
 
-(defun usage ()
-  (format t "usage: lvi [options] [file ...]
-  +N         start at line N
-  +          start at the last line
-  +/pattern  start at the first match of pattern
-  -c cmd     run ex command cmd after loading the first file
-  -R         readonly
-  -b         open the first file in the hex view
-  -u file    use file instead of ~~/.exrc (NONE for none)
-  -r         list swap files; with a file, recover it
-  --swank [PORT]  start a Swank server (default port 4005)
-  --version  print version and exit
-"))
-
-(defun lvi-version ()
-  (or (ignore-errors (asdf:component-version (asdf:find-system "lvi" nil))) "0.1.0"))
-
-(defun parse-arguments (args)
-  "Returns a plist (:files :commands :readonly :init)."
-  (let ((files '()) (commands '()) (readonly nil) (init :default) (recover nil) (swank nil) (hex nil))
-    (loop while args do
-      (let ((a (pop args)))
-        (cond ((string= a "--version") (format t "lvi ~A~%" (lvi-version)) (uiop:quit 0))
-              ((or (string= a "-h") (string= a "--help")) (usage) (uiop:quit 0))
-              ((string= a "-R") (setf readonly t))
-              ((string= a "-b") (setf hex t))
-              ((string= a "-r") (setf recover t))
-              ((string= a "--swank")
-               (setf swank (if (and args (every #'digit-char-p (first args)))
-                               (parse-integer (pop args))
-                               4005)))
-              ((string= a "-c") (push (or (pop args) "") commands))
-              ((string= a "-u") (setf init (or (pop args) "NONE")))
-              ((string= a "--") (setf files (append (reverse args) files) args nil))
-              ((string= a "+") (push "$" commands))
-              ((and (plusp (length a)) (char= (char a 0) #\+)) (push (subseq a 1) commands))
-              (t (push a files)))))
-    (list :files (nreverse files) :commands (nreverse commands) :readonly readonly :init init
-          :recover recover :swank swank :hex hex)))
-
 (defun load-init-files (ed init)
   (handler-case
       (progn
@@ -167,13 +127,119 @@ threads (Swank workers, compiler notes) never lands on the terminal."
           (symbol-value '*trace-output*) sink)
     (setf *standard-output* sink *error-output* sink *trace-output* sink)))
 
+(defun read-standard-input ()
+  "Everything on standard input, as octets."
+  (let ((in (sb-sys:make-fd-stream 0 :input t :element-type '(unsigned-byte 8) :buffering :full))
+        (chunk (make-array 65536 :element-type '(unsigned-byte 8)))
+        (pieces '()))
+    (loop for n = (read-sequence chunk in)
+          while (plusp n)
+          do (push (subseq chunk 0 n) pieces))
+    (apply #'concatenate '(simple-array (unsigned-byte 8) (*)) (nreverse pieces))))
+
+(defun keys-from-terminal ()
+  "Make standard input the terminal this process is run from, once the text
+has been read from it. False if there is no terminal."
+  (handler-case
+      (let ((tty (sb-posix:open "/dev/tty" sb-posix:o-rdwr)))
+        (sb-posix:dup2 tty 0)
+        (sb-posix:close tty)
+        t)
+    (error () nil)))
+
+(defun show-standard-input (ed octets)
+  "Make the text read from standard input the first buffer. It has no file
+name and counts as changed."
+  (let ((b (editor-buffer ed)))
+    (multiple-value-bind (raw converted) (decode-text octets)
+      (multiple-value-bind (text ending missing)
+          (file-text-to-buffer-text raw (binary-text-p raw converted))
+        (set-buffer-string b text)
+        (setf (buffer-binary b) (binary-text-p raw converted)
+              (buffer-line-ending b) ending
+              (buffer-missing-eol b) missing)
+        (unless (zerop (length raw)) (setf (buffer-saved-text b) +empty-rope+))
+        (set-cursor ed 0 0)
+        (setf (editor-redraw-full ed) t)
+        (set-message ed "Standard input: ~D line~:P, ~D character~:P"
+                     (if (zerop (length raw)) 0 (line-count b)) (length raw))))))
+
+(defun open-file-windows (ed files dir)
+  "Load FILES and show each in a window of its own, the first one current.
+Those there is no room for are loaded but not shown."
+  (dolist (file files) (edit-file ed file))
+  ;; A new window goes above or to the left of the one split, so work backwards.
+  (let ((shown 1))
+    (handler-case
+        (dolist (file (rest (reverse files)))
+          (split-window ed dir)
+          (edit-file ed file)
+          (incf shown))
+      (vi-error ()
+        (edit-file ed (first files))
+        (set-error-message ed (format nil "Room for only ~D of the ~D files: :ls lists them all"
+                                      shown (length files)))))))
+
+(defun open-startup-files (ed st)
+  "Load what the command line named."
+  (let ((files (startup-files st)))
+    (setf (editor-files ed) files)
+    (when files
+      (handler-case
+          (progn
+            (if (and (startup-windows st) (rest files))
+                (open-file-windows ed files (startup-windows st))
+                (edit-file ed (first files)))
+            (when (startup-hex st) (switch-buffer-mode ed t))
+            (when (startup-recover st) (recover-buffer ed)))
+        (vi-error (e) (set-error-message ed (vi-error-message e)))))
+    (unless files (choose-swap-path ed))))
+
+(defun run-startup-command (ed command)
+  (handler-case (with-interruption (ed) (execute-ex-line ed command :record nil))
+    (vi-error (e) (set-error-message ed (or (vi-error-message e) "")))))
+
+(defun run-startup (ed st &optional input)
+  "Do what the command line asked for, in editor ED. INPUT is the text read
+from standard input, if that was asked for."
+  (load-init-files ed (startup-init st))
+  (when (startup-readonly st) (setf (option :readonly) t))
+  (when (startup-noswap st) (setf (option :swapfile) nil))
+  (when (startup-theme st) (run-startup-command ed (format nil "colorscheme ~A" (startup-theme st))))
+  (open-startup-files ed st)
+  (when input (show-standard-input ed input))
+  (when (startup-swank st)
+    (handler-case (set-message ed "Swank server listening on port ~D"
+                               (start-swank-server (startup-swank st)))
+      (error (e) (set-error-message ed (format nil "Swank: ~A" e)))))
+  (when (startup-tag st)
+    (handler-case (find-tag ed (startup-tag st))
+      (vi-error (e) (set-error-message ed (vi-error-message e)))))
+  (when (startup-errors st)
+    (handler-case (load-error-file ed (startup-errors st))
+      (vi-error (e) (set-error-message ed (vi-error-message e)))))
+  (when (startup-follow st)
+    (if (startup-files st)
+        (progn (run-startup-command ed "follow") (run-startup-command ed "$"))
+        (set-error-message ed "--follow needs a file")))
+  (dolist (c (startup-commands st)) (run-startup-command ed c)))
+
 (defun main (&optional (args (uiop:command-line-arguments)))
-  (let ((options (parse-arguments args)))
-    (when (and (getf options :recover) (null (getf options :files)))
+  (let* ((st (handler-case (parse-arguments args)
+               (arg-error (e)
+                 (format *error-output* "lvi: ~A~%Try lvi --help~%" e)
+                 (uiop:quit 2))))
+         (input nil))
+    (when (and (startup-recover st) (null (startup-files st)))
       (format t "~{~A~%~}" (list-swap-files))
       (uiop:quit 0))
+    (when (startup-stdin st)
+      (setf input (read-standard-input))
+      (unless (keys-from-terminal)
+        (format *error-output* "lvi: no terminal to read keys from~%")
+        (uiop:quit 1)))
     (unless (= 1 (sb-unix:unix-isatty 0))
-      (format *error-output* "lvi: standard input is not a terminal~%")
+      (format *error-output* "lvi: standard input is not a terminal (lvi - reads the text from it)~%")
       (uiop:quit 1))
     (setf (option :shell) (or (uiop:getenv "SHELL") "/bin/sh"))
     (let* ((out (sb-sys:make-fd-stream 1 :output t :buffering :full :external-format :utf-8))
@@ -192,25 +258,7 @@ threads (Swank workers, compiler notes) never lands on the terminal."
              (set-screen-size ed (terminal-rows term) (terminal-cols term))
              ;; For the colours this terminal has: a saved image keeps its theme.
              (apply-theme)
-             (load-init-files ed (getf options :init))
-             (when (getf options :readonly) (setf (option :readonly) t))
-             (let ((files (getf options :files)))
-               (setf (editor-files ed) files)
-               (when files
-                 (handler-case (progn (edit-file ed (first files))
-                                      (when (getf options :hex) (switch-buffer-mode ed t))
-                                      (when (getf options :recover) (recover-buffer ed)))
-                   (vi-error (e) (set-error-message ed (vi-error-message e))))))
-             (unless (getf options :files) (choose-swap-path ed))
-             (when (getf options :swank)
-               (handler-case (set-message ed "Swank server listening on port ~D"
-                                          (start-swank-server (getf options :swank)))
-                 (error (e) (set-error-message ed (format nil "Swank: ~A" e)))))
-             (dolist (c (getf options :commands))
-               (handler-case (with-interruption (ed) (execute-ex-line ed (if (and (plusp (length c)) (char= (char c 0) #\/))
-                                                      c c)
-                                              :record nil))
-                 (vi-error (e) (set-error-message ed (or (vi-error-message e) "")))))
+             (run-startup ed st input)
              (run-hooks ed :editor-start)
              (main-loop ed))
         (terminal-stop term)))))
