@@ -82,29 +82,50 @@
     (set-message ed "Rows start at offset 0x~(~X~)" (buffer-hex-origin b))))
 
 ;;; The results window: a list of offsets to jump to
+;;;
+;;; What the list knows about itself is a HEXLIST among the properties of the
+;;; list's own buffer, so each results window has its own.
+
+(defstruct hexlist
+  target              ; the buffer the offsets are in
+  (offsets #())       ; for each line: NIL, an offset, or (offset . bytes) to mark
+  pane                ; the pane Enter leaves the cursor in, if it matters
+  return              ; (line col top) of the window below when the list opened
+  (writers #())       ; for each line of a :struct list: a function that changes its field, or NIL
+  refresh)            ; a function that reads the list's lines again
+
+(defun buffer-hexlist (b)
+  "The HEXLIST of results buffer B, or NIL if B is not one."
+  (and (eq (buffer-kind b) :hexlist) (buffer-property b :hexlist)))
+
+(defun current-hexlist (ed)
+  (or (buffer-hexlist (editor-buffer ed)) (vi-error "Not a list of results")))
+
+(defun set-hexlist-lines (list offsets writers)
+  "Give LIST the offset and writer of each line; the title line has neither."
+  (setf (hexlist-offsets list) (coerce (cons nil offsets) 'vector)
+        (hexlist-writers list) (coerce (cons nil writers) 'vector)))
 
 (defun show-hex-results (ed title lines offsets &key pane writers refresh)
   "Show LINES under TITLE in a window above this one. OFFSETS gives each line
 its offset, or (offset . bytes) to mark that many bytes. Moving in the list
-shows the place in the window below; Enter goes there, in PANE if given."
-  (let ((target (editor-buffer ed))
-        (alt (editor-alternate-buffer ed))
-        (b (make-buffer)))
-    (setf (buffer-kind b) :hexlist)
+shows the place in the window below; Enter goes there, in PANE if given.
+WRITERS and REFRESH let :field change a line's value (see struct.lisp)."
+  (let ((alt (editor-alternate-buffer ed))
+        (b (make-buffer))
+        (list (make-hexlist :target (editor-buffer ed) :pane pane :refresh refresh
+                            ;; Where the window was, to put it back if the list is closed without choosing.
+                            :return (list (cursor-line ed) (cursor-col ed) (window-top ed)))))
+    (set-hexlist-lines list offsets writers)
+    (setf (buffer-kind b) :hexlist
+          (buffer-property b :hexlist) list)
     (set-buffer-string b (format nil "~A~{~%~A~}" title lines))
     (ensure-layout ed)
-    ;; Where the window was, to put it back if the list is closed without choosing.
-    (setf (editor-hexlist-return ed) (list (cursor-line ed) (cursor-col ed) (window-top ed)))
     (let ((origin (editor-current-win ed)))
       (split-window ed :stacked)
       (setf (editor-history-origin ed) origin))
     (switch-to-buffer ed b)
     (setf (editor-alternate-buffer ed) alt
-          (editor-hexlist-offsets ed) (coerce (cons nil offsets) 'vector)
-          (editor-hexlist-target ed) target
-          (editor-hexlist-pane ed) pane
-          (editor-hexlist-writers ed) (coerce (cons nil writers) 'vector)
-          (editor-hexlist-refresh ed) refresh
           (win-fixed (editor-current-win ed)) (max 3 (min 12 (+ 2 (length lines))))
           (editor-mode ed) :normal
           (window-top ed) 0)
@@ -116,7 +137,7 @@ shows the place in the window below; Enter goes there, in PANE if given."
 
 (defun hexlist-entry (ed)
   "(values offset bytes) for the line the cursor is on in the results window, or NIL."
-  (let* ((offsets (editor-hexlist-offsets ed))
+  (let* ((offsets (hexlist-offsets (current-hexlist ed)))
          (line (cursor-line ed))
          (entry (and (< line (length offsets)) (aref offsets line))))
     (cond ((consp entry) (values (car entry) (cdr entry)))
@@ -124,7 +145,7 @@ shows the place in the window below; Enter goes there, in PANE if given."
 
 (defun hexlist-preview (ed)
   "Show the current line's offset in the window the results came from, without leaving the list."
-  (let* ((target (editor-hexlist-target ed))
+  (let* ((target (hexlist-target (current-hexlist ed)))
          (w (find (editor-history-origin ed) (other-windows ed))))
     (when (and w target (eq (win-buffer w) target) (hex-buffer-p target))
       (multiple-value-bind (off bytes) (hexlist-entry ed)
@@ -135,36 +156,39 @@ shows the place in the window below; Enter goes there, in PANE if given."
 
 (defun hexlist-closing (ed)
   "The results window is being closed without a choice: the window below goes back to where it was."
-  (let ((target (editor-hexlist-target ed))
-        (w (find (editor-history-origin ed) (other-windows ed)))
-        (place (editor-hexlist-return ed)))
+  (let* ((list (current-hexlist ed))
+         (target (hexlist-target list))
+         (w (find (editor-history-origin ed) (other-windows ed)))
+         (place (hexlist-return list)))
     (when (and w target place (eq (win-buffer w) target))
       (destructuring-bind (line col top) place
         (setf (win-line w) line (win-col w) col (win-top w) top))
       (setf (buffer-hex-highlight target) nil))
-    (setf (editor-hexlist-return ed) nil)))
+    (setf (hexlist-return list) nil)))
 
 (defun hexlist-accept (ed)
   "Enter in the results window."
-  (let ((target (editor-hexlist-target ed))
-        (pane (editor-hexlist-pane ed)))
+  (let* ((list (current-hexlist ed))
+         (target (hexlist-target list))
+         (pane (hexlist-pane list)))
     (multiple-value-bind (off bytes) (hexlist-entry ed)
-    (unless off (vi-error "No offset on this line"))
-    (setf (editor-hexlist-return ed) nil)
-    (if (rest (editor-windows ed))
-        (close-window ed)
-        (show-file-buffer ed target))
-    (unless (eq (editor-buffer ed) target)
-      (if (member target (file-buffers ed))
-          (show-file-buffer ed target)
-          (vi-error "That buffer is gone")))
-    (set-jump-mark ed)
-    (cond ((hex-buffer-p target)
-           (hex-goto ed off)
-           (when pane (setf (buffer-hex-pane target) pane))
-           ;; The bytes stay marked until the next command.
-           (setf (buffer-hex-highlight target) (and bytes (cons off (+ off bytes)))))
-          (t (goto-offset ed (min off (buffer-length target))))))))
+      (unless off (vi-error "No offset on this line"))
+      ;; A choice was made: closing the window must not put the one below back.
+      (setf (hexlist-return list) nil)
+      (if (rest (editor-windows ed))
+          (close-window ed)
+          (show-file-buffer ed target))
+      (unless (eq (editor-buffer ed) target)
+        (if (member target (file-buffers ed))
+            (show-file-buffer ed target)
+            (vi-error "That buffer is gone")))
+      (set-jump-mark ed)
+      (cond ((hex-buffer-p target)
+             (hex-goto ed off)
+             (when pane (setf (buffer-hex-pane target) pane))
+             ;; The bytes stay marked until the next command.
+             (setf (buffer-hex-highlight target) (and bytes (cons off (+ off bytes)))))
+            (t (goto-offset ed (min off (buffer-length target))))))))
 
 ;;; Typed values
 

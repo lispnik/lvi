@@ -805,3 +805,33 @@
       (is (equalp (u8 0 0 #xc0 #x3f #xaa #xbb #xcc) (lvi::chars-to-bytes (lvi:buffer-string file))))
       (hex-keys ed ":field aa<CR>")
       (is (search "The field holds 3 bytes" (message ed))))))
+
+;;; Each results window keeps its own state
+
+(test results-windows-are-independent
+  (let ((ed (hex-editor (join-octets (u8 0 0) (octets "first string") (u8 0 7 0) (octets "second string") (u8 0)))))
+    (hex-keys ed ":strings<CR>")
+    (let* ((strings-buffer (lvi:editor-buffer ed))
+           (strings (lvi::buffer-hexlist strings-buffer))
+           (file (lvi::hexlist-target strings)))
+      (is (eq :text (lvi::hexlist-pane strings)))
+      ;; A second list, opened from the file's window while the first is still up.
+      (hex-keys ed "<C-w>j:struct u8 a, u8 b<CR>")
+      (let* ((struct-buffer (lvi:editor-buffer ed))
+             (fields (lvi::buffer-hexlist struct-buffer)))
+        (is (not (eq strings-buffer struct-buffer)))
+        (is (not (eq strings fields)))
+        (is (eq file (lvi::hexlist-target fields)))
+        (is (null (lvi::hexlist-pane fields)))
+        (is (= 3 (length (lvi::hexlist-writers fields))))
+        (is (= 3 (length (lvi::hexlist-offsets strings))) "the first list is as it was")
+        (is (notany #'identity (lvi::hexlist-writers strings)))
+        ;; Changing a field through the second does not disturb the first.
+        (hex-keys ed "3G:field 9<CR>")
+        ;; The file's window was on the first string, at 2, so b is the byte at 3.
+        (is (= 9 (aref (lvi::chars-to-bytes (lvi:buffer-string file)) 3)))
+        (is (equal '(2 . 12) (aref (lvi::hexlist-offsets strings) 1)))
+        (hex-keys ed ":q<CR>")
+        (is (= 2 (win-count ed)))))
+    ;; A buffer that is not a list has none.
+    (is (null (lvi::buffer-hexlist (lvi::make-buffer))))))

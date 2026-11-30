@@ -703,7 +703,7 @@
                                      (make-array 600 :initial-element 0) (octets "second one") (u8 0))
                         :rows 30 :cols 80)))
     (hex-keys ed ":strings<CR>")
-    (let ((target (lvi::editor-hexlist-target ed)))
+    (let ((target (lvi::hexlist-target (lvi::buffer-hexlist (lvi:editor-buffer ed)))))
       ;; The window below already shows the first string, marked.
       (is (equal '(600 . 609) (lvi::buffer-hex-highlight target)))
       (let ((rows (screen-rows ed)))

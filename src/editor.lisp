@@ -81,16 +81,6 @@
    (list-buffer :initform nil :accessor editor-list-buffer)
    (history-kind :initform #\: :accessor editor-history-kind
                  :documentation "Which history the history window shows: #\\: #\\/ or #\\?.")
-   (hexlist-offsets :initform #() :accessor editor-hexlist-offsets
-                    :documentation "The offset each line of the results window goes to.")
-   (hexlist-target :initform nil :accessor editor-hexlist-target)
-   (hexlist-pane :initform nil :accessor editor-hexlist-pane)
-   (hexlist-writers :initform #() :accessor editor-hexlist-writers
-                    :documentation "For each line of a :struct list, a function that changes its field, or NIL.")
-   (hexlist-refresh :initform nil :accessor editor-hexlist-refresh
-                    :documentation "A function that reads the list's lines again.")
-   (hexlist-return :initform nil :accessor editor-hexlist-return
-                   :documentation "(line col top) of the window under the results window when it opened.")
    (last-struct :initform nil :accessor editor-last-struct)
    (hex-last-change :initform nil :accessor editor-hex-last-change
                     :documentation "The last hex view command that changed bytes, for . to repeat:
