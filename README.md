@@ -360,7 +360,7 @@ evaluated in `lvi-user` and their printed value spliced in.
 | `src/window.lisp`, `buffers.lisp` | Split windows, the buffer list, and their commands |
 | `src/history.lisp` | The history window (`q:`, `cedit`) |
 | `src/byteview.lisp` | One buffer as text or as bytes: changing view, and undo across the two |
-| `src/hex/data.lisp` | Bytes as typed values; checksums |
+| `src/hex/data.lisp`, `state.lisp` | Bytes as typed values, checksums; what a buffer remembers while shown as bytes |
 | `src/hex/layout.lisp`, `render.lisp`, `search.lisp`, `keys.lisp` | The hex view: rows and cursor, drawing, finding bytes, key commands |
 | `src/hex/commands.lisp`, `ops.lisp` | Its ex commands and results window; operations on selected bytes |
 | `src/hex/diff.lisp` | Comparing two files |

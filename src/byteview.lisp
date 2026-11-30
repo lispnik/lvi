@@ -18,22 +18,6 @@
 
 (in-package #:lvi)
 
-(defun set-byte-mode-flags (b)
-  (setf (buffer-hex b) t
-        (buffer-binary b) t
-        (buffer-line-ending b) :lf
-        ;; The text is every byte of the file, final newline included.
-        (buffer-missing-eol b) t
-        (buffer-hex-pane b) :hex
-        (buffer-hex-nibble b) 0
-        (buffer-hex-state b) nil
-        (buffer-hex-anchor b) nil
-        (buffer-hex-origin b) 0
-        (buffer-hex-peer b) nil
-        (buffer-hex-diff b) nil
-        (buffer-hex-bookmarks b) '()
-        (buffer-hex-change-cache b) nil))
-
 (defun tag-hex-p (tag) (eq (first tag) :hex))
 
 (defun apply-view-tag (b tag)

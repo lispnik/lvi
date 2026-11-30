@@ -32,25 +32,14 @@ A LEFT tracker stays put when text is inserted exactly at it."
    (mtime :initform nil :accessor buffer-mtime)
    (hex :initform nil :accessor buffer-hex
         :documentation "True in byte mode: each character is one byte of the file (see byteview.lisp).")
-   (hex-pane :initform :hex :accessor buffer-hex-pane :documentation ":hex or :text, where the cursor is.")
-   (hex-nibble :initform 0 :accessor buffer-hex-nibble :documentation "1 while the second digit of a byte is awaited.")
-   (hex-state :initform nil :accessor buffer-hex-state :documentation ":insert or :replace while bytes are typed.")
-   (hex-anchor :initform nil :accessor buffer-hex-anchor :documentation "Offset where a hex selection began.")
-   (hex-origin :initform 0 :accessor buffer-hex-origin :documentation "An offset that starts a row.")
-   (hex-peer :initform nil :accessor buffer-hex-peer :documentation "The buffer this one is compared with.")
-   (hex-diff :initform nil :accessor buffer-hex-diff
-             :documentation "The comparison (hex/diff.lisp) this buffer and its peer are in.")
-   (hex-bookmarks :initform '() :accessor buffer-hex-bookmarks :documentation "((name . tracker) ...)")
-   (hex-search :initform nil :accessor buffer-hex-search :documentation "(pattern . forward) of the last search.")
-   (hex-change-cache :initform nil :accessor buffer-hex-change-cache)
-   (hex-highlight :initform nil :accessor buffer-hex-highlight
-                  :documentation "(start . end) of bytes marked for a result being looked at.")
    (view-memo :initform (make-hash-table :test 'eq) :reader buffer-view-memo
               :documentation "Ropes already turned into the other view (see byteview.lisp).")
    (no-spill :initform nil :accessor buffer-no-spill
              :documentation "True once moving text to a scratch file has failed.")
    (sources :initform '() :accessor buffer-sources
             :documentation "The private file copies its file leaves read from (see filerope.lisp).")
+   (properties :initform '() :accessor buffer-properties
+               :documentation "A plist for what only part of the editor knows about: see BUFFER-PROPERTY.")
    (kind :initform :file :accessor buffer-kind
          :documentation ":file, :repl, :list, :help, :history or :hexlist")
    (syntax-cache :initform nil :accessor buffer-syntax-cache)
@@ -66,6 +55,14 @@ A LEFT tracker stays put when text is inserted exactly at it."
    (cache-root :initform nil)
    (cache-line :initform -1)
    (cache-string :initform "")))
+
+(defun buffer-property (b name)
+  "What is kept under NAME for buffer B, or NIL. The hex view keeps its state
+here, as does the window that lists its results."
+  (getf (buffer-properties b) name))
+
+(defun (setf buffer-property) (value b name)
+  (setf (getf (buffer-properties b) name) value))
 
 (defun make-buffer (&optional (string ""))
   (let ((b (make-instance 'buffer)))

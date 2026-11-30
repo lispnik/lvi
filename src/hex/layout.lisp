@@ -15,13 +15,6 @@
 ;;;; window's TOP is a row of bytes, not a line.
 (in-package #:lvi)
 
-(defun hex-buffer-p (b) (and (buffer-hex b) t))
-
-(defun require-hex (ed)
-  (let ((b (editor-buffer ed)))
-    (unless (hex-buffer-p b) (vi-error "Not a hex view: use :hex first"))
-    b))
-
 ;;; Geometry
 
 (defstruct hexgeo

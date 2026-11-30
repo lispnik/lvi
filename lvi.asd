@@ -49,6 +49,7 @@
                (:module "hex"
                 :serial t
                 :components ((:file "data")
+                             (:file "state")
                              (:file "layout")
                              (:file "render")
                              (:file "search")
