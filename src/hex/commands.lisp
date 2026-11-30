@@ -6,10 +6,15 @@
 (in-package #:lvi)
 
 (defex "hex" (:range :none) (ed inv)
+  "Show the buffer as bytes: rows of offset, hex and text, with an inspector under them.
+It is the same buffer, one character for each byte, so undo, registers and
+windows work as before and the file is written back exactly. :help hexview
+lists the keys."
   (switch-buffer-mode ed t)
   (set-message ed "Hex view: Tab changes pane, r R overwrite, i a insert, :nohex goes back"))
 
 (defex "nohex" (:range :none) (ed inv)
+  "Go back from the hex view to text; unsaved changes and the undo history are kept."
   (switch-buffer-mode ed nil))
 
 (defun hex-ex-range (ed)
@@ -29,7 +34,10 @@
   (let ((tr (cdr (assoc name (buffer-hex-bookmarks b) :test #'string=))))
     (and tr (tracker-valid tr) (tracker-offset tr))))
 
-(defex "go" (:range :none) (ed inv)
+(defex "go" (:args "offset | +N | -N | name" :range :none) (ed inv)
+  "Hex view: go to an offset, or to a bookmark by name.
+An offset is decimal, or hex with 0x; +N and -N are relative to the cursor.
+A number alone after : does the same: :1024 :0x400 :+16."
   (let* ((b (require-hex ed))
          (arg (trim-blanks (exinv-args inv)))
          (off (or (parse-offset arg (cursor-offset ed))
@@ -38,7 +46,9 @@
     (set-jump-mark ed)
     (hex-goto ed off)))
 
-(defex "bookmark" (:abbrev "bo" :range :none :bang t) (ed inv)
+(defex "bookmark" (:abbrev "bo" :args "[name]" :range :none :bang t) (ed inv)
+  "Hex view: give the offset under the cursor a name, for :go; ! removes the name.
+Without a name it lists the bookmarks."
   (let ((b (require-hex ed))
         (name (trim-blanks (exinv-args inv))))
     (cond ((string= name "") (show-bookmarks ed))
@@ -69,9 +79,13 @@
                             collect (format nil "0x~(~8,'0X~)  ~A" off name))
                       (mapcar #'cdr marks))))
 
-(defex "bookmarks" (:range :none) (ed inv) (show-bookmarks ed))
+(defex "bookmarks" (:range :none) (ed inv)
+  "Hex view: list the bookmarks; Enter on one goes to it."
+  (show-bookmarks ed))
 
-(defex "hexorigin" (:range :none :bang t) (ed inv)
+(defex "hexorigin" (:args "[offset]" :range :none :bang t) (ed inv)
+  "Hex view: begin a row at the cursor, or at an offset, so records line up after a header.
+! begins rows at offset 0 again."
   (let ((b (require-hex ed))
         (arg (trim-blanks (exinv-args inv))))
     (setf (buffer-hex-origin b)
@@ -213,7 +227,11 @@ WRITERS and REFRESH let :field change a line's value (see struct.lisp)."
               (apply #'concatenate '(vector (unsigned-byte 8))
                      (mapcar (lambda (v) (encode-value type v big)) rest))))))))
 
-(defex "poke" (:range :none) (ed inv)
+(defex "poke" (:args "type value ..." :range :none) (ed inv)
+  "Hex view: write values at the cursor, over the bytes there.
+A type and its values: u8 to u64 and i8 to i64, f16 f32 f64, each with le or
+be after it for the byte order (else 'bigendian' decides); hex and hex digits;
+text and characters. :poke u32 1234, :poke f64be 3.14, :poke hex de ad."
   (let* ((b (require-hex ed))
          (chars (typed-bytes ed (split-words (exinv-args inv))))
          (off (cursor-offset ed)))
@@ -222,14 +240,16 @@ WRITERS and REFRESH let :field change a line's value (see struct.lisp)."
     (hex-goto ed off)
     (set-message ed "~D byte~:P written at 0x~(~X~)" (length chars) off)))
 
-(defex "find" (:abbrev "fin" :range :none :bang t) (ed inv)
+(defex "find" (:abbrev "fin" :args "type value ..." :range :none :bang t) (ed inv)
+  "Hex view: search forward for the bytes of a value, written as for :poke; ! searches backward."
   (let* ((b (require-hex ed))
          (pattern (typed-bytes ed (split-words (exinv-args inv))))
          (forward (not (exinv-bang inv))))
     (setf (buffer-hex-search b) (cons pattern forward))
     (hex-find ed pattern forward)))
 
-(defex "fill" (:range :none) (ed inv)
+(defex "fill" (:args "hexbytes" :range :none) (ed inv)
+  "Hex view: fill the selection with a pattern of bytes, repeated: :fill 00ff."
   (let ((b (require-hex ed))
         (pattern (or (parse-hex-digits (exinv-args inv))
                      (ex-error "Usage: fill HEXBYTES, over a selection (v)"))))
@@ -246,6 +266,7 @@ WRITERS and REFRESH let :field change a line's value (see struct.lisp)."
 ;;; Checksums
 
 (defex "sum" (:range :none) (ed inv)
+  "Hex view: show the CRC32, MD5 and SHA-256 of the selection, or of the whole buffer."
   (let ((b (require-hex ed)))
     (multiple-value-bind (s e selected) (hex-ex-range ed)
       (let ((crc #xFFFFFFFF) (md5 (make-digest :md5)) (sha (make-digest :sha256)))
@@ -410,7 +431,12 @@ when they are equally long."
                         (some (lambda (g) (covered-by-p f g)) wide)))
                  found))))
 
-(defex "strings" (:abbrev "stri" :range :none :bar nil) (ed inv)
+(defex "strings" (:abbrev "stri" :args "[minlen] [encodings] [z] [/re/]" :range :none :bar nil) (ed inv)
+  "Hex view: list the strings in the selection or the buffer, with offset, encoding and length.
+ASCII, UTF-8 and little-endian UTF-16 unless encodings are named (ascii utf8
+utf16 utf16be all). A number is the shortest length to list, z keeps only
+strings that a zero byte follows, and /pattern/ those that match. The window
+below shows the string under the cursor in place; Enter goes to it."
   (let ((b (require-hex ed)) (found '()) (total 0))
     (multiple-value-bind (min-length kinds pattern terminated-only)
         (parse-strings-arguments (exinv-args inv))
@@ -474,7 +500,8 @@ when they are equally long."
       (loop for i from 0 below (length digits) by 2
             collect (parse-integer digits :start i :end (+ i 2) :radix 16)))))
 
-(defex "yankas" (:abbrev "yanka" :range :none) (ed inv)
+(defex "yankas" (:abbrev "yanka" :args "c | hex | base64 | xxd" :range :none) (ed inv)
+  "Hex view: copy the selection or the buffer into a register as text: c, hex, base64 or xxd."
   (let* ((b (require-hex ed))
          (format (string-downcase (trim-blanks (exinv-args inv)))))
     (multiple-value-bind (s e) (hex-ex-range ed)
@@ -496,6 +523,7 @@ when they are equally long."
         (set-message ed "~D byte~:P yanked as ~A" (length octets) format)))))
 
 (defex "pastehex" (:abbrev "pasteh" :range :none :bang t) (ed inv)
+  "Hex view: insert the bytes that the hex digits in a register spell; ! writes over bytes instead."
   (let* ((b (require-hex ed))
          (r (or (register-get ed nil) (ex-error "Nothing to paste")))
          (chars (or (parse-hex-digits (reg-text r))
@@ -522,7 +550,8 @@ when they are equally long."
         (map-buffer-octets b s e (lambda (octets) (write-sequence octets out))))
       (set-message ed "\"~A\" ~D byte~:P written" name (- e s)))))
 
-(defex "xxdwrite" (:abbrev "xxdw" :range :none) (ed inv)
+(defex "xxdwrite" (:abbrev "xxdw" :args "file" :range :none) (ed inv)
+  "Hex view: write the selection or the buffer to a file as an xxd dump."
   (let ((b (require-hex ed))
         (name (or (file-arg ed (exinv-args inv)) (ex-error "No file name"))))
     (multiple-value-bind (s e) (hex-ex-range ed)
@@ -533,7 +562,8 @@ when they are equally long."
                    (write-line line out))))
       (set-message ed "\"~A\" ~D byte~:P written as an xxd dump" name (- e s)))))
 
-(defex "xxdread" (:abbrev "xxdr" :range :none) (ed inv)
+(defex "xxdread" (:abbrev "xxdr" :args "file" :range :none) (ed inv)
+  "Hex view: insert the bytes of an xxd dump, read from a file, at the cursor."
   (let* ((b (require-hex ed))
          (name (or (file-arg ed (exinv-args inv)) (ex-error "No file name")))
          (text (handler-case (decode-text (read-file-octets (ex-pathname ed name)))

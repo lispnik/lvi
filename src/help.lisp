@@ -3,164 +3,12 @@
 ;;;; SPDX-License-Identifier: MIT
 ;;;; Copyright (C) 2026 Matthew Kennedy <burnsidemk@gmail.com>
 ;;;;
-;;;; The help buffer lists every ex command, key binding and option that is
-;;;; registered when :help runs, so commands, keys and options added in
-;;;; init.lisp appear too. Ex commands have no documentation of their own;
-;;;; their one-line descriptions live in *EX-DOCS* (add yours with EX-DOC).
+;;;; The help buffer lists every ex command, key binding, option and hook that
+;;;; is registered when :help runs, each with the documentation its definition
+;;;; carries (see "Documentation" in util.lisp), so what init.lisp adds appears
+;;;; too. Nothing here describes a command or key by hand.
 
 (in-package #:lvi)
-
-(defvar *ex-docs* (make-hash-table :test 'equal)
-  "Ex command name -> (arguments . description).")
-
-(defun ex-doc (name arguments description)
-  "Describe ex command NAME for :help."
-  (setf (gethash name *ex-docs*) (cons arguments description))
-  name)
-
-(loop for (name arguments description) in
-      '(;; files
-        ("write" "[file] | >>file | !cmd" "Write the lines (default all) to the file; ! overrides checks")
-        ("wq" "[file]" "Write, then quit")
-        ("xit" "[file]" "Write if modified, then close the window or quit (ZZ)")
-        ("wall" "" "Write every modified buffer")
-        ("wqall" "" "Write every modified buffer, then quit")
-        ("xall" "" "Write every modified buffer, then quit")
-        ("quit" "" "Close the window, or quit from the last one; ! discards unsaved changes")
-        ("qall" "" "Quit; ! discards unsaved changes in every buffer")
-        ("edit" "[file | #]" "Show a file in this window, loading it if needed; # is the alternate (^^); :e! reloads")
-        ("file" "[name]" "Show file information, or rename the buffer")
-        ("read" "file | !cmd" "Insert a file or a command's output below the line")
-        ("next" "" "Edit the next file of the argument list")
-        ("previous" "" "Edit the previous file of the argument list")
-        ("Next" "" "Edit the previous file of the argument list")
-        ("rewind" "" "Edit the first file of the argument list")
-        ("args" "" "Show the argument list")
-        ("cd" "[dir]" "Change the working directory")
-        ("pwd" "" "Show the working directory")
-        ("recover" "[file]" "Restore the buffer from its swap file")
-        ("preserve" "" "Write the swap file now")
-        ("source" "file" "Run the ex commands in a file")
-        ;; buffers and windows
-        ;; the hex view
-        ("hex" "" "Show the buffer as bytes: offsets, hex, text and an inspector (see :help hexview)")
-        ("nohex" "" "Go back from the hex view to text")
-        ("go" "offset | +N | -N | name" "Hex view: go to an offset (decimal or 0x hex) or a bookmark")
-        ("bookmark" "[name]" "Hex view: name the cursor's offset; ! removes; no name lists them")
-        ("bookmarks" "" "Hex view: list the bookmarks; Enter goes to one")
-        ("hexorigin" "[offset]" "Hex view: start a row at the cursor (or offset); ! starts rows at 0 again")
-        ("poke" "type value ..." "Hex view: write values at the cursor: u8..u64 i8..i64 f16 f32 f64 [le|be], hex, text")
-        ("find" "type value ..." "Hex view: search for a value's bytes (same types as :poke); ! searches backward")
-        ("fill" "hexbytes" "Hex view: fill the selection with a repeated byte pattern")
-        ("sum" "" "Hex view: CRC32, MD5 and SHA-256 of the selection or the buffer")
-        ("strings" "[minlen] [encodings] [z] [/re/]" "Hex view: list strings (ASCII, UTF-8, UTF-16); the window below follows the list")
-        ("struct" "[count] type name, ... | auto" "Hex view: decode fields at the cursor, e.g. u32le magic, u8 n, char[n] name; a template's name; or auto to recognise the file")
-        ("field" "value" "In the list :struct shows: give the field on this line a new value, written to the file")
-        ("structdef" "[name [fields]]" "Name a :struct template; no fields shows it, no name lists them, ! removes it")
-        ("structload" "[file]" "Read templates (struct NAME { fields }) from a file, ~/.lvi-structs if none is given")
-        ("xor" "hexbytes" "Hex view: exclusive-or the selection with a repeating key")
-        ("and" "hexbytes" "Hex view: and the selection with a repeating key")
-        ("or" "hexbytes" "Hex view: or the selection with a repeating key")
-        ("not" "" "Hex view: invert every bit of the selection")
-        ("add" "[type] n" "Hex view: add n to each byte of the selection, or to each number of an integer type")
-        ("shl" "[type] n" "Hex view: shift each byte (or number of a type) in the selection left n bits")
-        ("shr" "[type] n" "Hex view: shift each byte (or number of a type) in the selection right n bits")
-        ("swap" "[n]" "Hex view: reverse the byte order of each group of n bytes (2) in the selection")
-        ("reverse" "" "Hex view: reverse the order of the selected bytes")
-        ("encode" "base64 | hex" "Hex view: replace the selection with its base64 or hex text")
-        ("decode" "base64 | hex" "Hex view: replace selected base64 or hex text with the bytes it stands for")
-        ("entropy" "" "Hex view: bits of information a byte, and the commonest bytes, of the selection or buffer")
-        ("histogram" "" "Hex view: list the byte values by how often they occur; Enter goes to the first")
-        ("yankas" "c | hex | base64 | xxd" "Hex view: yank the selection or buffer as text in that form")
-        ("pastehex" "" "Hex view: insert the bytes written as hex digits in the register; ! writes over")
-        ("xxdwrite" "file" "Hex view: write the selection or buffer as an xxd dump")
-        ("xxdread" "file" "Hex view: insert the bytes of an xxd dump at the cursor")
-        ("hexdiff" "file" "Hex view: compare with a file side by side, lining up inserted and deleted bytes; ]c [c move; ! stops")
-        ("history" "[: / ?]" "Open the history window on ex commands (or searches): edit, Enter runs the line")
-        ("ls" "" "List the buffers: % current, # alternate, a shown, h hidden, + modified")
-        ("buffers" "" "List the buffers")
-        ("files" "" "List the buffers")
-        ("buffer" "[number | name]" "Show a buffer in this window, by number or part of its name")
-        ("bnext" "" "Show the next buffer in this window")
-        ("bprevious" "" "Show the previous buffer in this window")
-        ("bNext" "" "Show the previous buffer in this window")
-        ("bdelete" "[number | name]" "Remove a buffer from the list; ! discards its changes")
-        ("sbuffer" "number | name" "Split the window and show a buffer in the new one")
-        ("split" "[file]" "Split the window in two, one above the other (^W s)")
-        ("vsplit" "[file]" "Split the window in two, side by side (^W v)")
-        ("new" "[file]" "Split the window and start an empty buffer in the new one")
-        ("vnew" "[file]" "Split side by side and start an empty buffer in the new window")
-        ("close" "" "Close this window; the buffer stays in the list (^W c)")
-        ("only" "" "Close every other window (^W o)")
-        ;; editing lines
-        ("delete" "[register] [count]" "Delete lines")
-        ("yank" "[register] [count]" "Yank lines")
-        ("put" "[register]" "Put a register below the line; ! puts above")
-        ("move" "address" "Move lines below the address")
-        ("copy" "address" "Copy lines below the address")
-        ("t" "address" "Copy lines below the address")
-        ("join" "[count]" "Join lines; ! joins without adding spaces")
-        (">" "[count]" "Shift lines right by shiftwidth")
-        ("<" "[count]" "Shift lines left by shiftwidth")
-        ("mark" "letter" "Set a mark on the line")
-        ("k" "letter" "Set a mark on the line")
-        ("undo" "" "Undo the last change")
-        ("redo" "" "Redo the last undone change")
-        ("normal" "keys" "Run normal-mode keys, on each line of a range; ! ignores mappings")
-        ;; printing
-        ("print" "[count]" "Show lines")
-        ("number" "[count]" "Show lines with line numbers")
-        ("#" "[count]" "Show lines with line numbers")
-        ("list" "[count]" "Show lines with tabs as ^I and ends as $")
-        ("=" "" "Show the line number of the address (default: last line)")
-        ;; search and replace
-        ("substitute" "/pattern/replacement/[flags] [count]" "Replace matches; flags g c i I n e &")
-        ("&" "[flags] [count]" "Repeat the last substitute")
-        ("~" "[flags] [count]" "Repeat the last substitute with the last search pattern")
-        ("global" "/pattern/ command" "Run an ex command on every matching line")
-        ("vglobal" "/pattern/ command" "Run an ex command on every line that does not match")
-        ("nohlsearch" "" "Hide search highlighting until the next search")
-        ;; settings
-        ("set" "[all | option ...]" "Show or change options: opt noopt invopt opt! opt? opt& opt=val opt+=val")
-        ("map" "[lhs [rhs]]" "Show or define a normal-mode mapping; ! for insert mode")
-        ("noremap" "[lhs [rhs]]" "Like :map, but the result is not mapped again")
-        ("nnoremap" "[lhs [rhs]]" "Normal-mode mapping that is not mapped again")
-        ("imap" "[lhs [rhs]]" "Show or define an insert-mode mapping")
-        ("inoremap" "[lhs [rhs]]" "Insert-mode mapping that is not mapped again")
-        ("unmap" "lhs" "Remove a mapping; ! for insert mode")
-        ("abbreviate" "[word [expansion]]" "Show or define an insert-mode abbreviation")
-        ("unabbreviate" "word" "Remove an abbreviation")
-        ("autocmd" "[Event [pattern command]]" "Show or add a command run on an event; ! removes")
-        ("execute" "expression ..." "Run the ex command built from strings and Lisp forms")
-        ;; shell
-        ("!" "command" "Run a shell command, or filter a range of lines through it")
-        ("shell" "" "Start a shell")
-        ("suspend" "" "Suspend the editor (^Z)")
-        ("stop" "" "Suspend the editor (^Z)")
-        ;; information
-        ("help" "[topic]" "Open this help; a topic is a command, key, option or section")
-        ("version" "" "Show the lvi and Lisp versions")
-        ("registers" "" "Show the contents of the registers")
-        ("marks" "" "Show the marks")
-        ;; lisp
-        ("lisp" "form" "Evaluate a form in the editor's own Lisp (package LVI-USER)")
-        ("swank" "[port]" "Start a Swank server in the editor (default port 4005)")
-        ("repl" "[[host:]port]" "Connect to a Swank server and open the REPL buffer")
-        ("disconnect" "" "Close the connection to the Lisp")
-        ("eval" "" "Evaluate the top-level form at the cursor, or a range, in the connected Lisp")
-        ("load" "[file]" "Load the file in the connected Lisp")
-        ("compile" "" "Compile the file in the connected Lisp and show the notes")
-        ("describe" "symbol" "Describe a symbol in the connected Lisp (K)")
-        ("interrupt" "" "Interrupt the evaluation running in the connected Lisp")
-        ;; navigation
-        ("tag" "[name]" "Jump to a definition (^]); the Lisp is asked first, then the buffer and tags file")
-        ("pop" "" "Return to where the last tag jump came from (^T)")
-        ("tnext" "" "Go to the next match of the last :tag or :xref")
-        ("tprevious" "" "Go to the previous match")
-        ("tNext" "" "Go to the previous match")
-        ("tselect" "[number]" "Jump to a match by number, or list the matches in a buffer")
-        ("xref" "[kind] [name]" "List cross references: calls callees references binds sets macroexpands specializes"))
-      do (ex-doc name arguments description))
 
 ;;; Building the text
 
@@ -182,23 +30,33 @@
   (apply #'help-line doc title topics)
   (help-line doc (make-string (length title) :initial-element #\-)))
 
+(defun binding-doc (binding)
+  "The documentation string of whatever a key is bound to."
+  (etypecase binding
+    (motion (motion-doc binding))
+    (operator (operator-doc binding))
+    (command (command-doc binding))
+    (textobj (textobj-doc binding))
+    (visual-command (visual-command-doc binding))
+    (insert-command (insert-command-doc binding))
+    (cmdline-command (cmdline-command-doc binding))
+    ;; A hex view command is a function, and its documentation the function's.
+    (symbol (or (documentation binding 'function) ""))))
+
+(defun binding-notes (binding)
+  "What the definition itself says of a binding: its kind, what it reads, whether . repeats it."
+  (append (and (motion-p binding)
+               (list (string-downcase (string (motion-kind binding)))))
+          (and (typecase binding
+                 (motion (motion-char-arg binding))
+                 (command (command-char-arg binding))
+                 (visual-command (visual-command-char-arg binding)))
+               (list "takes a character"))
+          (and (command-p binding) (command-repeat binding) (list "repeats with ."))))
+
 (defun binding-description (binding)
-  (let* ((name (etypecase binding
-                 (motion (motion-name binding))
-                 (operator (operator-name binding))
-                 (command (command-name binding))
-                 (textobj (textobj-name binding))
-                 (visual-command (visual-command-name binding))))
-         (text (substitute #\Space #\- (string-downcase (string name))))
-         (notes (append (and (motion-p binding)
-                             (list (string-downcase (string (motion-kind binding)))))
-                        (and (typecase binding
-                               (motion (motion-char-arg binding))
-                               (command (command-char-arg binding))
-                               (visual-command (visual-command-char-arg binding)))
-                             (list "takes a character"))
-                        (and (command-p binding) (command-repeat binding) (list "repeats with .")))))
-    (format nil "~A~@[  (~{~A~^, ~})~]" text notes)))
+  "One line for BINDING: the summary of its documentation, and what its definition says of it."
+  (format nil "~A~@[  (~{~A~^, ~})~]" (doc-summary (binding-doc binding)) (binding-notes binding)))
 
 (defun keymap-entries (map)
   "((key-strings binding) ...) with one entry per binding, sorted by key."
@@ -215,13 +73,44 @@
             (let ((ka (first (first a))) (kb (first (first b))))
               (or (string-lessp ka kb) (and (string-equal ka kb) (string> ka kb))))))))
 
+(defparameter +help-width+ 78 "The column the lines under an entry are filled to.")
+
+(defun fill-words (text width)
+  "TEXT, a paragraph, as lines of at most WIDTH characters, broken at spaces."
+  (let ((lines '()) (line ""))
+    (dolist (word (uiop:split-string text :separator " "))
+      (cond ((string= line "") (setf line word))
+            ((<= (+ (length line) 1 (length word)) width)
+             (setf line (concatenate 'string line " " word)))
+            (t (push (string-right-trim " " line) lines)
+               (setf line word))))
+    (unless (string= line "") (push line lines))
+    (nreverse lines)))
+
+(defun help-details (doc text column)
+  "Add what documentation string TEXT says after its first line, indented to
+COLUMN and filled to the width of the help. A blank line in it begins a new paragraph."
+  (let ((paragraph '()))
+    (flet ((flush ()
+             (when paragraph
+               (dolist (line (fill-words (format nil "~{~A~^ ~}" (nreverse paragraph))
+                                         (- +help-width+ column)))
+                 (help-line doc (format nil "~vT~A" column line)))
+               (setf paragraph '()))))
+      (dolist (line (doc-details text))
+        (if (string= line "")
+            (progn (flush) (help-line doc ""))
+            (push line paragraph)))
+      (flush))))
+
 (defun help-keymap (doc title map prefix &rest topics)
   "PREFIX distinguishes the topics of maps that share keys (\"v_\" for visual mode)."
   (apply #'help-section doc title topics)
   (loop for (keys binding) in (keymap-entries map)
         do (apply #'help-line doc
                   (format nil "  ~A~18T~A" (format nil "~{~A~^ ~}" keys) (binding-description binding))
-                  (mapcar (lambda (k) (concatenate 'string prefix k)) keys))))
+                  (mapcar (lambda (k) (concatenate 'string prefix k)) keys))
+           (help-details doc (binding-doc binding) 20)))
 
 (defun short-value (value)
   (let ((s (if (stringp value) (format nil "~S" value) (princ-to-string value))))
@@ -233,11 +122,13 @@
     (help-line doc "")
     (help-line doc "  :help TOPIC jumps to an ex command (:help :s), a key (:help dd, :help ^]),")
     (help-line doc "  an option (:help tabstop) or a section. ^^ returns to your file, / searches.")
-    (help-line doc "  Everything below is read from the running editor, so it includes whatever")
-    (help-line doc "  init.lisp added. README.md has the longer explanations.")
+    (help-line doc "  Everything below is read from the running editor: each command, key, option")
+    (help-line doc "  and hook is described by the documentation its definition carries, so it")
+    (help-line doc "  includes whatever init.lisp added. g? then a key says what the key does.")
     (help-line doc "")
     (help-line doc "  Sections:  ex  motions  operators  commands  objects  visual  insert")
-    (help-line doc "             cmdline  hexview  registers  options  events  startup  more")
+    (help-line doc "             cmdline  hexview  structure  registers  options  events  faces  themes")
+    (help-line doc "             hooks  startup  more")
 
     (help-section doc "EX COMMANDS" "ex" ":")
     (help-line doc "  Addresses: N . $ 'x /re/ ?re? +N -N, joined by , or ; and % for the whole buffer.")
@@ -245,15 +136,15 @@
     (help-line doc "")
     (dolist (c (sort (copy-list *ex-commands*) #'string-lessp :key #'excmd-name))
       (let* ((name (excmd-name c))
-             (abbrev (excmd-abbrev c))
-             (entry (gethash name *ex-docs*)))
+             (abbrev (excmd-abbrev c)))
         (help-line doc
-                   (format nil "  :~A~:[~;!~]~16T~:[~*~;:~A~]~22T~@[~A  ~]~@[~A~]"
+                   (format nil "  :~A~:[~;!~]~16T~:[~*~;:~A~]~22T~@[~A  ~]~A"
                            name (excmd-bang c) (string/= abbrev name) abbrev
-                           (and entry (plusp (length (car entry))) (car entry))
-                           (cdr entry))
+                           (and (plusp (length (excmd-args c))) (excmd-args c))
+                           (doc-summary (excmd-doc c)))
                    (concatenate 'string ":" name)
-                   (and (string/= abbrev name) (concatenate 'string ":" abbrev)))))
+                   (and (string/= abbrev name) (concatenate 'string ":" abbrev)))
+        (help-details doc (excmd-doc c) 24)))
 
     (help-keymap doc "NORMAL MODE: MOTIONS" *motion-map* "" "motions" "keys" "normal")
     (help-line doc "")
@@ -270,31 +161,23 @@
     (help-line doc "")
     (help-line doc "  Motions and text objects extend the selection; o O move to its other end.")
 
-    (help-section doc "INSERT MODE" "insert")
-    (dolist (row '(("<Esc>" "leave insert mode")
-                   ("^H <BS>" "delete the character before the cursor")
-                   ("^W" "delete the word before the cursor")
-                   ("^U" "delete back to the start of the insertion")
-                   ("^V" "insert the next key literally")
-                   ("^R{register}" "insert the contents of a register")
-                   ("^T ^D" "shift the line right or left by shiftwidth")
-                   ("^P ^N" "in the REPL buffer: previous or next history entry")
-                   ("<CR>" "new line; in the REPL buffer, submit a complete form")))
-      (help-line doc (format nil "  ~A~18T~A" (first row) (second row))
-                 (concatenate 'string "i_" (first row))))
+    (help-keymap doc "INSERT MODE" *insert-map* "i_" "insert")
+    (help-line doc "")
+    (help-line doc "  Any other key is text. A space after (name in Lisp shows the function's")
+    (help-line doc "  arguments ('arglist'); an abbreviation is expanded when the word ends (:ab).")
 
-    (help-section doc "COMMAND LINE (: / ?)" "cmdline" "command-line")
-    (dolist (row '(("<CR>" "run the line" "c_<CR>")
-                   ("<Esc>" "cancel (so does <BS> on an empty line)" "c_<Esc>")
-                   ("<Up> <Down>" "earlier or later line from the history" "c_<Up>" "c_<Down>")
-                   ("^U ^W" "delete the line, or the word before the cursor" "c_^U" "c_^W")
-                   ("^V" "insert the next key literally" "c_^V")
-                   ("^R{register}" "insert the contents of a register" "c_^R")
-                   ("^F" "open the history window with the line typed so far ('cedit')"
-                    "c_^F" "cedit-key")
-                   ("q: q/ q?" "from normal mode: the history window for ex commands or searches"
-                    "q:" "q/" "q?" "history-window")))
-      (apply #'help-line doc (format nil "  ~A~18T~A" (first row) (second row)) (cddr row)))
+    (help-keymap doc "COMMAND LINE (: / ? !)" *cmdline-map* "c_" "cmdline" "command-line")
+    (let ((cedit (ignore-errors (parse-key-notation (option :cedit)))))
+      (when cedit
+        (help-line doc (format nil "  ~A~18TOpen the history window with the line typed so far (the 'cedit' option)."
+                               (keys-string cedit))
+                   (concatenate 'string "c_" (keys-string cedit)) "cedit-key")))
+    (help-line doc "  q: q/ q?        From normal mode: the history window for ex commands or searches."
+               "q:" "q/" "q?" "history-window")
+    (help-line doc "")
+    (help-line doc "  While :s, :g or :v is typed the window shows its matches, and for :s the lines" "preview")
+    (help-line doc "  as they will be ('inccommand'); / and ? show theirs ('incsearch'). Nothing")
+    (help-line doc "  changes until Enter.")
     (help-line doc "")
     (help-line doc "  The history window is an ordinary buffer holding every earlier line, oldest")
     (help-line doc "  first. Edit it with any command; Enter in normal mode runs the line under")
@@ -304,30 +187,14 @@
     (help-line doc "  Rows of bytes: offset, hex pane, text pane; under them the inspector reads the")
     (help-line doc "  bytes at the cursor as integers, floats, dates and more. Counts are decimal.")
     (help-line doc "")
-    (dolist (row '(("h l  j k" "a byte left or right, a row down or up")
-                   ("w b" "forward or back a group ('hexgroup', or 4 bytes)")
-                   ("0 $" "first or last byte of the row")
-                   ("gg G" "first or last byte; with a count, that offset")
-                   (":N  :0xN  :+N" "go to an offset: decimal, hex, or relative (also :go)")
-                   ("^F ^B ^D ^U ^E ^Y" "scroll")
-                   ("{ }" "previous or next paragraph ('hexpara' rows, or 16)")
-                   ("<Tab>" "move between the hex pane and the text pane")
-                   ("r" "replace a byte: two hex digits, or a character in the text pane")
-                   ("R" "overwrite bytes until <Esc>")
-                   ("i a A" "insert bytes before or after the cursor, or at the end, until <Esc>")
-                   ("x X d" "delete bytes (a count, or the selection)")
-                   ("y p P" "yank bytes; put them after or before the cursor (\"a names a register)")
-                   ("." "repeat the last change, on as many bytes if it was made on a selection")
-                   ("q{a-z} @{a-z}" "record keys into a register, play them back")
-                   ("v" "select bytes; o goes to the other end, <Esc> cancels")
-                   ("/ ? n N" "search: hex digits in the hex pane, text (\\xNN for a byte) in the text pane")
-                   ("m{a-z} `{a-z}" "set a mark, go to it")
-                   ("ge" "toggle little and big endian")
-                   ("gi" "show or hide the inspector")
-                   ("]c [c" "next or previous difference (:hexdiff)")
-                   ("u ^R" "undo, redo")))
-      (help-line doc (format nil "  ~A~22T~A" (first row) (second row))
-                 (concatenate 'string "hex_" (first row))))
+    (loop for (keys binding) in (keymap-entries *hex-map*)
+          do (apply #'help-line doc
+                    (format nil "  ~A~18T~A" (format nil "~{~A~^ ~}" keys) (binding-description binding))
+                    (mapcar (lambda (k) (concatenate 'string "hex_" k)) keys))
+             (help-details doc (binding-doc binding) 20))
+    (help-line doc "")
+    (help-line doc (format nil "  As in normal mode: ~{~A~^ ~} and the keys that begin with them."
+                           (mapcar #'key-name *hex-delegated-keys*)))
     (help-line doc "")
     (help-line doc "  From a selection, : commands act on the selected bytes (:w file, :sum, :fill,")
     (help-line doc "  :strings, :yankas, :xor :and :or :not :add :shl :shr :swap :reverse :encode")
@@ -355,6 +222,15 @@
     (help-line doc "  ZIP and gzip files and reads them in their own byte order;  magic NAME HEXBYTES")
     (help-line doc "  in a template file adds a format. In the list, :field VALUE gives the field on")
     (help-line doc "  the cursor's line a new value (a number, a value's name, text, hex digits).")
+
+    (help-section doc "LISP STRUCTURE (with 'lisp' set)" "structure" "paredit")
+    (help-line doc "  ( ) { } [( ]) ]( move by element, form and list;  ie ae iF aF are the element")
+    (help-line doc "  and the top-level form;  >) <) <( >( >e <e gr gs gw change the structure.")
+    (help-line doc "  Each is described with the motions, text objects and commands above.")
+    (help-line doc "")
+    (help-line doc "  :sgrep and :sreplace take a pattern of Lisp code: ?x is any one element (the" "patterns")
+    (help-line doc "  same name again, the same text), ?x... any number of elements, ?_ either")
+    (help-line doc "  without being remembered.  :sreplace (if ?c ?x nil) => (when ?c ?x)")
 
     (help-section doc "REGISTERS AND MARKS" "registers" "marks")
     (dolist (row '(("\"a - \"z" "named registers; \"A - \"Z append")
@@ -385,6 +261,33 @@
           do (help-line doc (format nil "  ~{~A~^ ~}~34T~(~S~) for defhook and add-hook" names event)
                         (first names)))
 
+    (help-section doc "FACES (:highlight)" "faces" "colors" "colours")
+    (help-line doc "  A face is a kind of text. The theme says how each is drawn; :highlight")
+    (help-line doc "  changes one on top of the theme. Shown here as the theme in use draws them.")
+    (help-line doc "")
+    (dolist (f *faces*)
+      (help-line doc (format nil "  ~A~20T~A" (face-name f) (doc-summary (face-doc f)))
+                 (format nil "face-~A" (face-name f)))
+      (help-details doc (face-doc f) 20)
+      (help-line doc (format nil "~20T~A" (spec-text (current-face-spec (face-name f))))))
+
+    (help-section doc "THEMES (:colorscheme)" "themes")
+    (help-line doc (format nil "  The theme in use is marked *. It is drawn with ~D colours ('termcolors')." (colour-depth)))
+    (help-line doc "")
+    (dolist (theme *themes*)
+      (help-line doc (format nil "~:[ ~;*~] ~A~20T~A" (string= (theme-name theme) *theme*)
+                             (theme-name theme) (doc-summary (theme-doc theme)))
+                 (format nil "theme-~A" (theme-name theme)))
+      (help-details doc (theme-doc theme) 20))
+
+    (help-section doc "HOOKS IN EFFECT (defhook, add-hook, :autocmd)" "hooks")
+    (if *hooks*
+        (dolist (h *hooks*)
+          (help-line doc (format nil "  ~(~A~)~22T~A~@[  (files like ~A)~]"
+                                 (hook-event h) (doc-summary (hook-doc h)) (hook-pattern h)))
+          (help-details doc (hook-doc h) 24))
+        (help-line doc "  None."))
+
     (help-section doc "STARTUP" "startup" "usage")
     (dolist (line (split-lines (string-right-trim '(#\Newline)
                                                   (with-output-to-string (*standard-output*) (usage)))))
@@ -399,7 +302,11 @@
                    (":registers  :marks" "register contents and marks")
                    (":args" "the files given on the command line")
                    (":autocmd" "the autocommands in effect")
-                   (":tselect" "the matches of the last ^], :tag or :xref")
+                   (":clist" "the matches of the last :grep, :make, :compile, :sgrep, ^], :tag or :xref")
+                   (":undolist" "every text of the buffer that g- g+ :earlier and :later can go to")
+                   (":colorscheme" "the colour themes, and which is in use")
+                   (":highlight" "every kind of text and how it is drawn now")
+                   ("g?  :key" "what the keys typed next are bound to")
                    ("K  :describe" "documentation for a Lisp symbol (needs :repl)")
                    (":lisp form" "evaluate anything in the editor, e.g. :lisp (lvi:option :tabstop)")))
       (help-line doc (format nil "  ~A~22T~A" (first row) (second row))))
@@ -451,5 +358,123 @@
     (set-cursor ed line 0)
     (set-message ed "~:[Help for ~A~;lvi help~*~]: ^^ returns to your file" (string= topic "") topic)))
 
-(defex "help" (:abbrev "h" :range :none :bar nil) (ed inv)
+(defex "help" (:abbrev "h" :args "[topic]" :range :none :bar nil) (ed inv)
+  "Open the help; a topic is an ex command, a key, an option or a section.
+:help :s, :help dd, :help ^], :help tabstop, :help options. The keys of other
+modes take a prefix: v_o (visual), i_^N (insert), c_^W (command line), hex_ge
+(hex view). A topic that names nothing goes to the first line that holds it.
+^^ returns to your file."
   (show-help ed (trim-blanks (exinv-args inv))))
+
+;;; What a key does
+;;;
+;;; g? (or :key) reads keys as normal mode would and says on the message line
+;;; what they are bound to, without doing it. :key KEYS describes keys written
+;;; in <...> notation.
+
+(defun key-binding-text (binding)
+  "(values kind description) of what a key sequence is bound to."
+  (etypecase binding
+    (mapping (values "mapping" (format nil "types ~A~:[~; (not mapped again)~]"
+                                       (keys-string (mapping-rhs binding)) (mapping-noremap binding))))
+    (symbol (values "hex view command" (binding-description binding)))
+    (motion (values "motion" (binding-description binding)))
+    (operator (values "operator" (binding-description binding)))
+    (command (values "command" (binding-description binding)))
+    (textobj (values "text object" (binding-description binding)))
+    (visual-command (values "visual mode" (binding-description binding)))
+    (insert-command (values "insert mode" (binding-description binding)))
+    (cmdline-command (values "command line" (binding-description binding)))))
+
+(defparameter *key-topic-maps*
+  '(("i_" *insert-map*) ("c_" *cmdline-map*) ("v_" *visual-map*) ("hex_" *hex-map*) ("o_" *textobj-map*))
+  "The prefixes :key and :help take for the keys of other modes, and the keymaps they name.")
+
+(defun find-key-binding (ed next)
+  "Read keys with NEXT, a function that returns the next key or NIL when there
+are no more, until they name a binding. Returns (values keys binding): BINDING
+is NIL if KEYS, all that were read, are bound to nothing."
+  (let* ((hex (buffer-hex (editor-buffer ed)))
+         (maps (editor-normal-maps ed))
+         (first (or (funcall next) (return-from find-key-binding (values '() nil))))
+         (keymaps (cond ((not hex) (list *command-map* *operator-map* *motion-map*))
+                        ;; A hex view has its own keys and passes a few on.
+                        ((member first *hex-delegated-keys*)
+                         (list *hex-map* *command-map* *operator-map* *motion-map*))
+                        (t (list *hex-map*))))
+         (seq (list first))
+         (best nil) (best-keys nil))
+    (loop
+      (let ((exact (or (gethash seq maps)
+                       (some (lambda (m) (keymap-lookup m seq)) keymaps)))
+            (prefix (or (mapping-prefix-p maps seq)
+                        (some (lambda (m) (keymap-prefix-p m seq)) keymaps))))
+        (when exact (setf best exact best-keys seq))
+        (cond ((and exact (not prefix)) (return (values seq exact)))
+              ((and prefix
+                    (let ((k (funcall next)))
+                      (and k (setf seq (append seq (list k)))))))
+              (best (return (values best-keys best)))
+              (t
+               ;; Not a key of normal mode: perhaps one that follows an operator, or of visual mode.
+               (let ((other (and (not hex)
+                                 (or (keymap-lookup *textobj-map* seq)
+                                     (keymap-lookup *visual-map* seq)))))
+                 (return (values seq other)))))))))
+
+(defun describe-key (ed next)
+  (multiple-value-bind (keys binding) (find-key-binding ed next)
+    (let ((name (keys-string keys))
+          (first (first keys)))
+      (cond
+        ((null keys) (vi-error "No key given"))
+        (binding
+         (multiple-value-bind (kind description) (key-binding-text binding)
+           (set-message ed "~A   ~A: ~A" name kind description)))
+        ((and (null (rest keys)) (eql first #\"))
+         (set-message ed "\"   names a register for the command that follows: \"ayy"))
+        ((and (null (rest keys)) (characterp first) (digit-char-p first) (char/= first #\0))
+         (set-message ed "~A   begins a count for the command that follows" name))
+        (t (set-message ed "~A is not bound to anything" name))))))
+
+(defun describe-typed-key (ed)
+  (set-message ed "Describe key:")
+  (describe-key ed (lambda ()
+                     (let ((k (next-key ed)))
+                       (when (eql k +esc+)
+                         (setf (editor-message ed) nil)
+                         (cancel-silently))
+                       k))))
+
+(defcommand describe-key-command ("g?") (:undo nil) (ed cmd)
+  "Say what the keys typed next are bound to, without doing it.
+Reads keys as normal mode would, so g?d answers at d and g?>) reads both.
+:key KEYS describes keys written out, as in :key <C-w>j."
+  (describe-typed-key ed))
+
+(defhex hex-describe-key ("g?") (ed count)
+  "Say what the keys typed next are bound to in the hex view, without doing it."
+  (describe-typed-key ed))
+
+(defun describe-mode-key (ed map-name keys)
+  "Describe KEYS as a key of the mode whose keymap is the value of MAP-NAME."
+  (let ((binding (keymap-lookup (symbol-value map-name) keys)))
+    (if binding
+        (multiple-value-bind (kind description) (key-binding-text binding)
+          (set-message ed "~A   ~A: ~A" (keys-string keys) kind description))
+        (set-message ed "~A is not bound to anything there" (keys-string keys)))))
+
+(defex "key" (:abbrev "key" :args "[keys]" :range :none :bar nil) (ed inv)
+  "Say what the keys typed next, or given, are bound to, without doing it (g?).
+Keys are written as in :map: :key <C-w>j. A prefix names another mode's keys:
+i_ insert mode, c_ the command line, v_ visual mode, o_ text objects, hex_ the
+hex view, as in :key i_<C-n>. :help KEY shows the whole description."
+  (let* ((arg (trim-blanks (exinv-args inv)))
+         (mode (find-if (lambda (entry) (and (string-prefix-p (first entry) arg)
+                                             (> (length arg) (length (first entry)))))
+                        *key-topic-maps*)))
+    (cond ((string= arg "") (describe-typed-key ed))
+          (mode (describe-mode-key ed (second mode)
+                                   (parse-key-notation (subseq arg (length (first mode))))))
+          (t (let ((keys (parse-key-notation arg)))
+               (describe-key ed (lambda () (pop keys))))))))

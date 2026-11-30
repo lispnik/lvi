@@ -167,9 +167,13 @@
     (report-lines ed (1+ (- l2 l1)) "indented")))
 
 (defoperator reindent ("=") (ed region register)
+  "Indent lines: == does the line.
+With 'equalprg' the lines go through that program; with 'lisp' they are
+indented as Lisp, honouring 'lispwords'; otherwise by their brackets."
   (reindent-lines ed (region-start-line region) (region-end-line region)))
 
 (defvisual visual-reindent ("=") () (ed region cmd)
+  "Indent the selected lines, as = does."
   (reindent-lines ed (region-start-line region) (region-end-line region)))
 
 (defparameter *lisp-file-types* '("lisp" "lsp" "cl" "asd" "el" "scm" "ss" "rkt" "clj" "fnl" "jl"))
@@ -234,7 +238,10 @@
     (goto-line-first-nonblank ed (+ l1 (length out) -1))))
 
 (defoperator format-text ("gq") (ed region register)
+  "Reflow paragraphs to 'textwidth' (79 if it is 0); gqq does the line.
+Comment leaders (;; # // -- %) and hanging indents are kept."
   (format-lines ed (region-start-line region) (region-end-line region)))
 
 (defvisual visual-format ("gq") () (ed region cmd)
+  "Reflow the selected lines to 'textwidth', as gq does."
   (format-lines ed (region-start-line region) (region-end-line region)))

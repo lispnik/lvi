@@ -196,11 +196,13 @@ At top level they begin at the form that starts at or above L, and there is no o
           when (lscan-bracket sc line 0 "(") return (values line 0)
           finally (return (values 0 0)))))
 
-(defmacro define-lisp-motion (name key (b line col) &body lisp-body)
-  "Rebind the motion on KEY: with 'lisp' set it runs LISP-BODY COUNT times, else what it did before."
+(defmacro define-lisp-motion (name key (b line col) doc &body lisp-body)
+  "Rebind the motion on KEY: with 'lisp' set it runs LISP-BODY COUNT times, else
+what it did before. DOC is its documentation string."
   (let ((old (gensym "OLD")))
     `(let ((,old (motion-fn (find-motion ,key))))
        (defmotion ,name (,key) (:jump t) (ed ,line ,col count char)
+         ,doc
          (if (lisp-structure-p ed)
              (let ((,b (editor-buffer ed)))
                (dotimes (i (or count 1))
@@ -208,10 +210,24 @@ At top level they begin at the form that starts at or above L, and there is no o
                (values ,line ,col))
              (funcall ,old ed ,line ,col count char))))))
 
-(define-lisp-motion sentence-or-sexp-forward ")" (b line col) (sexp-forward b line col))
-(define-lisp-motion sentence-or-sexp-backward "(" (b line col) (sexp-backward b line col))
-(define-lisp-motion paragraph-or-form-forward "}" (b line col) (toplevel-form-forward b line))
-(define-lisp-motion paragraph-or-form-backward "{" (b line col) (toplevel-form-backward b line col))
+(define-lisp-motion sentence-or-sexp-forward ")" (b line col)
+  "Forward to the start of the next sentence; with 'lisp', of the next element.
+With 'lisp' set an element is an atom, string or list with its prefix ('x #'f
+,@body), and after the last one the motion goes to the bracket closing the list."
+  (sexp-forward b line col))
+(define-lisp-motion sentence-or-sexp-backward "(" (b line col)
+  "Back to the start of the sentence; with 'lisp', of the element.
+With 'lisp' set it goes to the start of the element under the cursor, then
+of the one before, then to the bracket opening the list."
+  (sexp-backward b line col))
+(define-lisp-motion paragraph-or-form-forward "}" (b line col)
+  "Forward to the blank line after the paragraph; with 'lisp', to the next top-level form.
+A top-level form begins with an open bracket in the first column."
+  (toplevel-form-forward b line))
+(define-lisp-motion paragraph-or-form-backward "{" (b line col)
+  "Back to the blank line before the paragraph; with 'lisp', to the start of the top-level form.
+From the start of a top-level form it goes to the one before."
+  (toplevel-form-backward b line col))
 
 (defun enclosing-open-or-lose (sc l c)
   (multiple-value-bind (ol oc) (sx-enclosing-open sc l c)
@@ -219,12 +235,14 @@ At top level they begin at the form that starts at or above L, and there is no o
     (values ol oc)))
 
 (defmotion list-start ("[(") (:jump t) (ed line col count)
+  "To the bracket that opens the list the cursor is in; a count goes out that many lists."
   (let ((sc (make-lscan (editor-buffer ed))))
     (dotimes (i (or count 1))
       (multiple-value-setq (line col) (enclosing-open-or-lose sc line col)))
     (values line col)))
 
 (defmotion list-end ("])") (:jump t) (ed line col count)
+  "To the bracket that closes the list the cursor is in; a count goes out that many lists."
   (let* ((b (editor-buffer ed))
          (sc (make-lscan b))
          (count (or count 1)))
@@ -240,6 +258,7 @@ At top level they begin at the form that starts at or above L, and there is no o
       (values ml mc))))
 
 (defmotion list-enter ("](") (:jump t) (ed line col count)
+  "Into the list under the cursor, or the next one: to its first element."
   (let* ((b (editor-buffer ed))
          (sc (make-lscan b)))
     (dotimes (i (or count 1))
@@ -289,8 +308,13 @@ At top level they begin at the form that starts at or above L, and there is no o
                     do (decf start)))))
       (make-char-region b start end))))
 
-(deftextobject inner-element ("ie") (ed line col count) (element-object ed line col count nil))
-(deftextobject an-element ("ae") (ed line col count) (element-object ed line col count t))
+(deftextobject inner-element ("ie") (ed line col count)
+  "The Lisp element under the cursor, or the next one: an atom, string or list with its prefix.
+A count takes that many elements."
+  (element-object ed line col count nil))
+(deftextobject an-element ("ae") (ed line col count)
+  "The Lisp element under the cursor with the blanks after it, or else those before it."
+  (element-object ed line col count t))
 
 (defun top-form-object (ed line col around)
   "The top-level form at the cursor, or the next one from between forms."
@@ -308,8 +332,12 @@ At top level they begin at the form that starts at or above L, and there is no o
             (make-line-region b sl end))
           (make-char-region b (pos-offset b sl scol) (1+ (pos-offset b el ec)))))))
 
-(deftextobject inner-top-form ("iF") (ed line col count) (top-form-object ed line col nil))
-(deftextobject a-top-form ("aF") (ed line col count) (top-form-object ed line col t))
+(deftextobject inner-top-form ("iF") (ed line col count)
+  "The top-level form the cursor is in, from its open bracket to its close."
+  (top-form-object ed line col nil))
+(deftextobject a-top-form ("aF") (ed line col count)
+  "The lines of the top-level form the cursor is in, with the blank lines after it."
+  (top-form-object ed line col t))
 
 ;;; Bracket text objects that ignore brackets in strings and comments
 

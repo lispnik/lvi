@@ -8,16 +8,13 @@
 
 (in-package #:lvi)
 
-;;; Attributes: 0 normal, 1 visual, 2 search match, 3 error, 4 filler (~ @), 5 line number,
-;;; 6 status line, then syntax (see syntax.lisp): 7 comment, 8 string, 9 keyword,
-;;; 10 special form, 11 defined name, 12 matching bracket; 13 the status line of a
-;;; window that is not current, and the bar between side-by-side windows; 14 a
-;;; byte changed since the buffer was saved (hex/render.lisp)
-
-(defparameter *attr-sgr*
-  (vector "0" "0;7" "0;30;43" "0;97;41" "0;34" "0;33" "0;1;7"
-          "0;36" "0;32" "0;35" "0;1" "0;1;34" "0;30;46" "0;7" "0;1;31")
-  "SGR parameters for each display attribute.")
+;;; Each cell has an attribute: the number of a face (theme.lisp), which says
+;;; what kind of text it is. *ATTR-SGR* holds how the theme in use draws each.
+;;; 0 normal, 1 selection, 2 search match, 3 error, 4 filler (~ @), 5 line
+;;; number, 6 status line, then syntax (see syntax.lisp): 7 comment, 8 string,
+;;; 9 keyword, 10 special form, 11 defined name, 12 matching bracket; 13 the
+;;; status line of a window that is not current and the bar between windows;
+;;; 14 a byte changed since the buffer was saved; 15 a prompt.
 
 (defun repl-line-attrs (ed line string)
   "Attributes for a REPL buffer line: only the input after the prompt is Lisp."
@@ -129,6 +126,9 @@ when the match is in the window."
                      (if (= line l2) (1+ c2) (1+ len)))))))))
 
 (defun highlight-ranges (ed line string)
+  ;; While a command line is previewed its marks are the only ones.
+  (multiple-value-bind (marked previewing) (preview-ranges ed line)
+    (when previewing (return-from highlight-ranges marked)))
   (let ((ranges '()))
     (let ((cm (editor-confirm-match ed)))
       (when (and cm (= (first cm) line))
@@ -334,10 +334,12 @@ message line below. Returns (values grid cursor-row cursor-col)."
          (width (text-width ed))
          (wrap (option :wrap))
          (r 0) (line (window-top ed))
+         (shown "")     ; the text drawn for LINE: its own, or a preview of it
          (cur-r 0) (cur-c nw)
          (*bracket-match* (and current (cursor-bracket-match ed))))
     (loop while (and (< r text-rows) (<= line (last-line b))) do
-      (multiple-value-bind (cells attrs starts) (layout-line ed (line-text b line) line width)
+      (multiple-value-bind (cells attrs starts)
+          (layout-line ed (setf shown (preview-line ed line (line-text b line))) line width)
         (let* ((n (fill-pointer cells))
                (height (if wrap (max 1 (ceiling n width)) 1)))
           (when (and wrap (> (+ r height) text-rows) (/= line (window-top ed)))
@@ -354,11 +356,11 @@ message line below. Returns (values grid cursor-row cursor-col)."
                 (loop for i from left below (min n (+ left width))
                       do (grid-put g r (+ nw (- i left)) (aref cells i) (aref attrs i)))))
           (when (= line (cursor-line ed))
-            (let* ((col (min (cursor-col ed) (length (line-text b line))))
+            (let* ((col (min (cursor-col ed) (length shown)))
                    (ci (if (and (not (insert-like-mode-p ed))
-                                (< col (length (line-text b line))))
+                                (< col (length shown)))
                            ;; Normal mode sits on the last cell of a tab, vi style.
-                           (let ((ch (char (line-text b line) col)))
+                           (let ((ch (char shown col)))
                              (if (char= ch #\Tab) (max (aref starts col) (1- (aref starts (1+ col)))) (aref starts col)))
                            (aref starts col))))
               (if wrap
@@ -389,8 +391,13 @@ message line below. Returns (values grid cursor-row cursor-col)."
         (esc #\Esc))
     (format out "~C[?25l" esc)
     (when (or (null old) (/= (grid-rows old) rows) (/= (grid-cols old) cols))
-      (format out "~C[0m~C[H~C[2J" esc esc esc)
-      (setf old (make-grid rows cols)))
+      ;; Cleared to the theme's background, where the terminal does that.
+      (format out "~C[~Am~C[H~C[2J" esc (normal-sgr) esc esc)
+      (setf old (make-grid rows cols))
+      ;; Where it does not, a blank cell would keep the terminal's own colour:
+      ;; with a theme that colours the window, nothing on the screen is taken as drawn.
+      (when (themed-background-p)
+        (fill (grid-cells old) nil)))
     (dotimes (r rows)
       (let ((first nil) (last nil))
         (dotimes (c cols)
@@ -413,7 +420,7 @@ message line below. Returns (values grid cursor-row cursor-col)."
                          (format out "~C[~Am" esc (svref *attr-sgr* a))
                          (setf attr a))
                        (if (stringp cell) (write-string cell out) (write-char cell out))))
-            (format out "~C[0m" esc)))))
+            (format out "~C[~Am" esc (normal-sgr))))))
     (format out "~C[~D;~DH~C[?25h" esc (1+ cur-r) (1+ cur-c) esc)
     (term-write term (get-output-stream-string out))
     (term-flush term)))
@@ -442,11 +449,12 @@ message line below. Returns (values grid cursor-row cursor-col)."
          (shown (last wrapped (1- rows)))
          (out (make-string-output-stream)))
     (setf (editor-long-message ed) '())
-    (format out "~C[0m~C[H~C[2J" #\Esc #\Esc #\Esc)
+    (format out "~C[~Am~C[H~C[2J" #\Esc (normal-sgr) #\Esc #\Esc)
     (loop for l in shown for r from 1
           do (format out "~C[~D;1H~A" #\Esc r l))
-    (format out "~C[~D;1H~C[32mPress ENTER or type command to continue~C[0m"
-            #\Esc (min rows (1+ (length shown))) #\Esc #\Esc)
+    (format out "~C[~D;1H~C[~AmPress ENTER or type command to continue~C[~Am"
+            #\Esc (min rows (1+ (length shown)))
+            #\Esc (svref *attr-sgr* (face-index (find-face "prompt"))) #\Esc (normal-sgr))
     (term-write term (get-output-stream-string out))
     (term-flush term)
     (setf (terminal-grid term) nil)
@@ -454,6 +462,20 @@ message line below. Returns (values grid cursor-row cursor-col)."
       (when (eql k #\:) (push-keys ed (list k))))))
 
 (defun redisplay (ed)
+  (without-interruption (redisplay-1 ed)))
+
+(defun show-busy (ed)
+  "Say on the message line that a command is still running."
+  (declare (ignore ed))
+  (let ((term *terminal*))
+    (when term
+      (term-write term (format nil "~C[~D;1H~C[~Am~C[2KWorking... (^C to stop)"
+                               #\Esc (terminal-rows term) #\Esc (normal-sgr) #\Esc))
+      (term-flush term)
+      ;; What is on the screen is no longer what was last drawn.
+      (setf (terminal-grid term) nil))))
+
+(defun redisplay-1 (ed)
   (let ((term *terminal*))
     (when term
       (when (editor-long-message ed)

@@ -234,6 +234,38 @@ hold the same text. Leaves the two share are skipped without being compared."
                      (when m (return (+ off (- m pa))))
                      (incf off n) (incf pa n) (incf pb n)))))))))
 
+(defun rope-common-suffix (a b)
+  "How many characters ropes A and B share at their ends. Shared leaves are not read."
+  (let ((sa (list a)) (sb (list b)) (la nil) (lb nil) (ra 0) (rb 0) (n 0))
+    (flet ((previous-leaf (stack)
+             (loop
+               (let ((x (pop stack)))
+                 (cond ((null x) (return (values nil nil)))
+                       ((leaf-p x) (unless (zerop (rope-chars x)) (return (values x stack))))
+                       (t (push (branch-left x) stack)
+                          (push (branch-right x) stack)))))))
+      (loop
+        (when (zerop ra)
+          (multiple-value-setq (la sa) (previous-leaf sa))
+          (setf ra (if la (rope-chars la) 0)))
+        (when (zerop rb)
+          (multiple-value-setq (lb sb) (previous-leaf sb))
+          (setf rb (if lb (rope-chars lb) 0)))
+        (cond ((or (null la) (null lb)) (return n))
+              ((and (= ra rb) (= ra (rope-chars la)) (= rb (rope-chars lb))
+                    (or (eq la lb) (same-file-range-p la lb)))
+               (incf n ra)
+               (setf ra 0 rb 0))
+              (t
+               (let* ((k (min ra rb))
+                      (m (mismatch (leaf-text la) (leaf-text lb)
+                                   :start1 (- ra k) :end1 ra :start2 (- rb k) :end2 rb
+                                   :from-end t)))
+                 (when m (return (+ n (- ra m))))
+                 (incf n k)
+                 (decf ra k)
+                 (decf rb k))))))))
+
 (defun rope-char (r i)
   (loop
     (if (leaf-p r)

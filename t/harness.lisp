@@ -9,9 +9,15 @@
 
 (def-suite :lvi :description "All lvi tests.")
 
+;; Tests write files all over; only those about undo files keep any.
+(setf lvi::*undo-directory* :none)
+
 (defun reset-options ()
   (dolist (o lvi::*option-list*)
-    (setf (lvi::opt-value o) (lvi::opt-default o))))
+    (setf (lvi::opt-value o) (lvi::opt-default o)))
+  ;; A test that chose a theme does not leave it for the next.
+  (unless (and (string= lvi::*theme* "default") (null lvi::*face-overrides*))
+    (let ((lvi:*editor* nil)) (lvi:set-theme "default"))))
 
 (defun make-test-editor (text &key (rows 24) (cols 80))
   (reset-options)

@@ -307,6 +307,7 @@ compared with. NIL if B is not being compared."
     b))
 
 (defhex hex-next-difference ("]c") (ed count)
+  "To the next place where the two files of :hexdiff differ."
   (let* ((b (hex-diff-or-error ed)) (off (cursor-offset ed)))
     (multiple-value-bind (segs a-side) (hex-diff-segments b)
       (dotimes (i (or count 1))
@@ -319,6 +320,7 @@ compared with. NIL if B is not being compared."
     (hex-goto ed off)))
 
 (defhex hex-previous-difference ("[c") (ed count)
+  "To the previous place where the two files of :hexdiff differ."
   (let* ((b (hex-diff-or-error ed)) (off (cursor-offset ed)))
     (multiple-value-bind (segs a-side) (hex-diff-segments b)
       (dotimes (i (or count 1))
@@ -359,7 +361,11 @@ compared with. NIL if B is not being compared."
       (dolist (x (list (hexdiff-a d) (hexdiff-b d)))
         (setf (buffer-hex-diff x) nil (buffer-hex-peer x) nil)))))
 
-(defex "hexdiff" (:range :none :bang t) (ed inv)
+(defex "hexdiff" (:args "file" :range :none :bang t) (ed inv)
+  "Hex view: compare the buffer with a file, in two windows side by side.
+The files are lined up again after bytes that one has and the other lacks, so
+only what differs is marked. ]c and [c go to the next and previous difference,
+and the two windows stay on the same bytes. ! ends the comparison."
   (let* ((a (require-hex ed))
          (name (file-arg ed (exinv-args inv))))
     (when (exinv-bang inv)
@@ -382,7 +388,10 @@ compared with. NIL if B is not being compared."
             (buffer-hex-peer b) a
             (buffer-hex-diff a) d
             (buffer-hex-diff b) d)
-      (let* ((segs (hex-diff-segments b))
+      (let* ((segs (handler-bind ((interrupted
+                                    ;; Half a comparison would be finished, slowly, by the next redraw.
+                                    (lambda (e) (declare (ignore e)) (end-hex-diff a))))
+                     (hex-diff-segments b)))
              (first (find-if-not #'dseg-same segs)))
         (hex-goto ed (if first (dseg-b first) 0))
         (set-message ed "~A" (hex-diff-summary b)))

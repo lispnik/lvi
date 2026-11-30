@@ -175,35 +175,50 @@
            (unless (buffer-pathname b) (setf (buffer-pathname b) (pathname path)))
            (when (and whole (or current (null name) (string= path (namestring (buffer-pathname b)))))
              (mark-buffer-saved b)
-             (setf (buffer-mtime b) (file-mtime path)))
+             (setf (buffer-mtime b) (file-mtime path))
+             ;; What was saved before may have been the last thing reading a private copy.
+             (when (buffer-sources b) (collect-buffer-sources ed b))
+             ;; A failure to keep undo history is not a failure to write the file.
+             (ignore-errors (save-undo-file b)))
            (set-message ed "\"~A\" ~:[~;[New] ~]~D line~:P, ~D byte~:P ~:[written~;appended~]"
                         path nil lines bytes append)
            (when (and whole (string= path (namestring (buffer-pathname b))))
              (run-hooks ed :buf-write-post))))))
     (when quit-after (quit-editor ed))))
 
-(defex "write" (:abbrev "w" :bang t :bar nil :default :all) (ed inv)
+(defex "write" (:abbrev "w" :args "[file] | >>file | !cmd" :bang t :bar nil :default :all) (ed inv)
+  "Write the buffer, or the lines of a range, to its file or to another.
+:w >>file adds the lines to the end of a file, and :w !cmd gives them to a
+shell command as its input. The file is replaced in one step and keeps its
+mode; a symbolic or hard link is written through. ! writes where a check
+would refuse. Writing the whole buffer to its own file removes its swap file
+and, with 'undofile', saves its undo history beside it."
   (write-command ed inv))
 
-(defex "wq" (:abbrev "wq" :bang t :default :all) (ed inv)
+(defex "wq" (:abbrev "wq" :args "[file]" :bang t :default :all) (ed inv)
+  "Write the buffer, then close the window or quit."
   (write-command ed inv)
   (execute-ex-line ed (if (exinv-bang inv) "q!" "q") :record nil))
 
 (defex "wall" (:abbrev "wa" :range :none) (ed inv)
+  "Write every buffer that has unsaved changes."
   (write-all-buffers ed))
 
 (defex "wqall" (:abbrev "wqa" :range :none :bang t) (ed inv)
+  "Write every buffer that has unsaved changes, then quit."
   (when (or (buffer-modified-p (editor-buffer ed)) (buffer-pathname (editor-buffer ed)))
     (execute-ex-line ed "w" :record nil))
   (write-all-buffers ed)
   (quit-editor ed))
 
-(defex "xit" (:abbrev "x" :bang t :default :all) (ed inv)
+(defex "xit" (:abbrev "x" :args "[file]" :bang t :default :all) (ed inv)
+  "Write the buffer if it has changed, then close the window or quit (ZZ)."
   (when (or (buffer-modified-p (editor-buffer ed)) (plusp (length (exinv-args inv))))
     (write-command ed inv))
   (leave-window-or-quit ed inv))
 
 (defex "xall" (:abbrev "xa" :range :none :bang t) (ed inv)
+  "Write every buffer that has unsaved changes, then quit: the same as :wqall."
   (write-all-buffers ed)
   (quit-editor ed))
 
@@ -213,6 +228,11 @@
       (ex-error "No write since last change for ~A (add ! to override)" (buffer-display-name other)))))
 
 (defex "quit" (:abbrev "q" :range :none :bang t) (ed inv)
+  "Close the window; from the last window, quit.
+A window is not closed if that would hide unsaved changes: the buffer must be
+shown in another window, or 'hidden' be set. Quitting is refused while any
+buffer has unsaved changes, or files of the argument list have not been
+visited. ! discards the changes."
   (when (rest (editor-windows ed))
     ;; Not the last window: closing it loses nothing if the buffer may be hidden.
     (check-can-abandon ed inv)
@@ -226,6 +246,7 @@
   (quit-editor ed))
 
 (defex "qall" (:abbrev "qa" :range :none :bang t) (ed inv)
+  "Quit, whatever windows are open; ! discards unsaved changes in every buffer."
   (check-unmodified ed inv)
   (check-other-buffers ed inv)
   (quit-editor ed))
@@ -237,7 +258,13 @@
     (or (find-if (lambda (b) (and (not (eq b cur)) (buffer-modified-p b))) (file-buffers ed))
         (and alt (not (eq alt cur)) (file-buffer-p alt) (buffer-modified-p alt) alt))))
 
-(defex "edit" (:abbrev "e" :range :none :bang t) (ed inv)
+(defex "edit" (:abbrev "e" :args "[file | #]" :range :none :bang t) (ed inv)
+  "Show a file in this window, loading it if no buffer holds it yet.
+A file that is already loaded keeps its cursor and undo history. # is the
+alternate file, the one shown before this (^^). :e! reads the current file
+again, discarding changes. A file of 8 MB or more is read as it is needed,
+not all at once. Leaving a buffer with unsaved changes is refused unless
+another window shows it or 'hidden' is set."
   (when (and (string= (trim-blanks (exinv-args inv)) "#") (editor-alternate-buffer ed))
     (unless (eq (buffer-kind (editor-alternate-buffer ed)) :file)
       (return-from ex (switch-to-buffer ed (editor-alternate-buffer ed))))
@@ -262,7 +289,8 @@
            (check-can-abandon ed inv)
            (edit-file ed name :discard (exinv-bang inv))))))
 
-(defex "file" (:abbrev "f" :range :none) (ed inv)
+(defex "file" (:abbrev "f" :args "[name]" :range :none) (ed inv)
+  "Show the file's name, length and whether it is modified (^G); with a name, rename the buffer."
   (let ((name (file-arg ed (exinv-args inv))))
     (when name
       (setf (editor-alternate-file ed) (buffer-pathname (editor-buffer ed))
@@ -278,6 +306,7 @@
     (edit-file ed (nth index files) :discard (exinv-bang inv))))
 
 (defex "next" (:abbrev "n" :range :none :bang t) (ed inv)
+  "Edit the next file of those named on the command line."
   (let ((args (trim-blanks (exinv-args inv))))
     (if (plusp (length args))
         (progn (check-can-abandon ed inv)
@@ -286,15 +315,19 @@
         (goto-file-index ed inv (1+ (editor-file-index ed))))))
 
 (defex "previous" (:abbrev "prev" :range :none :bang t) (ed inv)
+  "Edit the previous file of those named on the command line."
   (goto-file-index ed inv (1- (editor-file-index ed))))
 
 (defex "Next" (:abbrev "N" :range :none :bang t) (ed inv)
+  "Edit the previous file of those named on the command line: the same as :previous."
   (goto-file-index ed inv (1- (editor-file-index ed))))
 
 (defex "rewind" (:abbrev "rew" :range :none :bang t) (ed inv)
+  "Edit the first file of those named on the command line."
   (goto-file-index ed inv 0))
 
 (defex "args" (:abbrev "ar" :range :none) (ed inv)
+  "Show the files named on the command line, the current one in brackets."
   (let ((files (editor-files ed)))
     (if (null files)
         (set-message ed "No argument list")
@@ -309,7 +342,9 @@
         collect (let ((j (or (position-if #'blankp string :start i) n)))
                   (prog1 (subseq string i j) (setf i j)))))
 
-(defex "read" (:abbrev "r" :zero t :bar nil) (ed inv)
+(defex "read" (:abbrev "r" :args "file | !cmd" :zero t :bar nil) (ed inv)
+  "Insert a file, or the output of a shell command (:r !cmd), below the line.
+:0r inserts above the first line."
   (let* ((args (exinv-args inv))
          (b (editor-buffer ed))
          (after (exinv-line2 inv))
@@ -328,7 +363,8 @@
                         (concatenate 'string (string #\Newline) text)))
     (goto-line-first-nonblank ed (1+ after))))
 
-(defex "cd" (:range :none) (ed inv)
+(defex "cd" (:args "[dir]" :range :none) (ed inv)
+  "Change the working directory; without a name, to your home directory."
   (let* ((args (trim-blanks (exinv-args inv)))
          (dir (if (string= args "") (namestring (user-homedir-pathname)) (expand-tilde args))))
     (handler-case
@@ -338,11 +374,14 @@
       (error () (ex-error "Can't find directory \"~A\"" dir)))))
 
 (defex "pwd" (:range :none) (ed inv)
+  "Show the working directory."
   (set-message ed "~A" (sb-posix:getcwd)))
 
 ;;; Line editing
 
-(defex "delete" (:abbrev "d") (ed inv)
+(defex "delete" (:abbrev "d" :args "[register] [count]") (ed inv)
+  "Delete the lines into a register.
+A count deletes that many lines from the last line of the range."
   (multiple-value-bind (reg count) (ex-count-args inv)
     (multiple-value-bind (l1 l2) (ex-count-range ed inv count)
       (let ((b (editor-buffer ed)))
@@ -350,13 +389,17 @@
         (delete-lines ed l1 l2)
         (report-lines ed (1+ (- l2 l1)) "fewer")))))
 
-(defex "yank" (:abbrev "y") (ed inv)
+(defex "yank" (:abbrev "y" :args "[register] [count]") (ed inv)
+  "Copy the lines into a register, without changing them.
+A count copies that many lines from the last line of the range."
   (multiple-value-bind (reg count) (ex-count-args inv)
     (multiple-value-bind (l1 l2) (ex-count-range ed inv count)
       (register-store ed reg (lines-text (editor-buffer ed) l1 l2) t)
       (report-lines ed (1+ (- l2 l1)) "yanked"))))
 
-(defex "put" (:abbrev "pu" :range :line :zero t :bang t) (ed inv)
+(defex "put" (:abbrev "pu" :args "[register]" :range :line :zero t :bang t) (ed inv)
+  "Put a register's text below the line; ! puts it above.
+:0put puts it above the first line."
   (let* ((args (trim-blanks (exinv-args inv)))
          (reg (and (plusp (length args)) (char args 0)))
          (r (or (register-get ed reg) (ex-error "Nothing in register ~A" (or reg "\""))))
@@ -382,7 +425,8 @@
         (buffer-replace b (line-end b line) (line-end b line)
                         (concatenate 'string (string #\Newline) text)))))
 
-(defex "move" (:abbrev "m") (ed inv)
+(defex "move" (:abbrev "m" :args "address") (ed inv)
+  "Move the lines to below the line of an address; :m0 moves them to the top."
   (let* ((b (editor-buffer ed))
          (l1 (exinv-line1 inv)) (l2 (exinv-line2 inv))
          (target (ex-target-line ed inv))
@@ -400,16 +444,20 @@
                      (goto-line-first-nonblank ed (+ target n))))
           (report-lines ed n "moved")))))
 
-(defex "copy" (:abbrev "co") (ed inv)
+(defex "copy" (:abbrev "co" :args "address") (ed inv)
+  "Copy the lines to below the line of an address; :co0 copies them to the top."
   (let* ((text (lines-text (editor-buffer ed) (exinv-line1 inv) (exinv-line2 inv)))
          (target (ex-target-line ed inv)))
     (insert-lines-after ed target text)
     (goto-line-first-nonblank ed (+ target 1 (- (exinv-line2 inv) (exinv-line1 inv))))))
 
-(defex "t" (:abbrev "t") (ed inv)
+(defex "t" (:abbrev "t" :args "address") (ed inv)
+  "Copy the lines to below the line of an address: the same as :copy."
   (funcall (excmd-fn (find-ex-command "copy")) ed inv))
 
-(defex "join" (:abbrev "j" :bang t) (ed inv)
+(defex "join" (:abbrev "j" :args "[count]" :bang t) (ed inv)
+  "Join the lines into one, with one space between; ! adds and removes no spaces.
+A count joins that many lines from the last line of the range."
   (multiple-value-bind (reg count) (ex-count-args inv)
     (declare (ignore reg))
     (let* ((l1 (exinv-line1 inv))
@@ -427,21 +475,32 @@
     (multiple-value-bind (l1 l2) (ex-count-range ed inv count)
       (shift-lines ed l1 l2 amount))))
 
-(defex ">" () (ed inv) (ex-shift ed inv 1))
-(defex "<" () (ed inv) (ex-shift ed inv -1))
+(defex ">" (:args "[count]") (ed inv)
+  "Shift the lines right by 'shiftwidth'; :>> shifts twice as far.
+A count shifts that many lines from the last line of the range."
+  (ex-shift ed inv 1))
+(defex "<" (:args "[count]") (ed inv)
+  "Shift the lines left by 'shiftwidth'; :<< shifts twice as far."
+  (ex-shift ed inv -1))
 
-(defex "mark" (:abbrev "ma" :range :line) (ed inv)
+(defex "mark" (:abbrev "ma" :args "letter" :range :line) (ed inv)
+  "Set the mark named by a letter on the line; ' and ` go to it."
   (let ((args (trim-blanks (exinv-args inv))))
     (unless (and (= (length args) 1) (or (alpha-char-p (char args 0)) (find (char args 0) "'`")))
       (ex-error "Argument required"))
     (set-mark (editor-buffer ed) (if (char= (char args 0) #\`) #\' (char args 0))
               (line-start (editor-buffer ed) (exinv-line2 inv)))))
 
-(defex "k" (:range :line) (ed inv)
+(defex "k" (:args "letter" :range :line) (ed inv)
+  "Set the mark named by a letter on the line: the same as :mark, and :ka needs no space."
   (funcall (excmd-fn (find-ex-command "mark")) ed inv))
 
-(defex "undo" (:abbrev "u" :range :none) (ed inv) (undo ed))
-(defex "redo" (:abbrev "red" :range :none) (ed inv) (redo ed))
+(defex "undo" (:abbrev "u" :range :none) (ed inv)
+  "Undo the last change (u)."
+  (undo ed))
+(defex "redo" (:abbrev "red" :range :none) (ed inv)
+  "Redo the change last undone (^R)."
+  (redo ed))
 
 ;;; Printing
 
@@ -465,12 +524,22 @@
                                                            "$")))))
         (goto-line-first-nonblank ed l2)))))
 
-(defex "print" (:abbrev "p") (ed inv) (print-lines ed inv :print))
-(defex "number" (:abbrev "nu") (ed inv) (print-lines ed inv :number))
-(defex "#" () (ed inv) (print-lines ed inv :number))
-(defex "list" (:abbrev "l") (ed inv) (print-lines ed inv :list))
+(defex "print" (:abbrev "p" :args "[count]") (ed inv)
+  "Show the lines below the window.
+A count shows that many lines from the last line of the range."
+  (print-lines ed inv :print))
+(defex "number" (:abbrev "nu" :args "[count]") (ed inv)
+  "Show the lines with their line numbers."
+  (print-lines ed inv :number))
+(defex "#" (:args "[count]") (ed inv)
+  "Show the lines with their line numbers: the same as :number."
+  (print-lines ed inv :number))
+(defex "list" (:abbrev "l" :args "[count]") (ed inv)
+  "Show the lines with each tab as ^I and a $ at each end."
+  (print-lines ed inv :list))
 
 (defex "=" (:default :last) (ed inv)
+  "Show the number of the line an address names; without one, of the last line."
   (set-message ed "~D" (1+ (exinv-line2 inv))))
 
 ;;; Substitute
@@ -583,6 +652,7 @@
       (return-from substitute-lines
         (substitute-lines-bulk ed l1 l2 scanner pattern replacement flags)))
     (loop while (and (<= line end-line) (not quit)) do
+      (poll-interrupt)
       (let* ((s (line-text b line))
              (matches (line-matches scanner s :first-only (not global)))
              (out (make-string-output-stream))
@@ -738,9 +808,23 @@ never holds the whole of it; marks on the range are put back on their lines."
             (set-last-search ed pattern (editor-last-search-dir ed))
             (substitute-lines ed (exinv-line1 inv) (exinv-line2 inv) pattern replacement fl count)))))))
 
-(defex "substitute" (:abbrev "s") (ed inv) (run-substitute ed inv))
-(defex "&" () (ed inv) (run-substitute ed (progn (setf (exinv-args inv) (concatenate 'string "&" (exinv-args inv))) inv)))
-(defex "~" () (ed inv) (run-substitute ed inv :use-search t :keep-flags t))
+(defex "substitute" (:abbrev "s" :args "/pattern/replacement/[flags] [count]") (ed inv)
+  "Replace what matches a pattern in the lines with other text.
+In the replacement & is what matched, \\1 to \\9 its groups, \\u and \\l change
+the case of the next character, \\U and \\L of everything up to \\E, \\r is a
+line break and ~ the last replacement. Flags: g every match on a line, not
+only the first; c ask about each; i and I ignore or respect case; n count the
+matches and change nothing; e no error when nothing matches; & the flags of
+the last :s as well. A count takes that many lines from the last line of the
+range. :s alone repeats the last substitute. With 'inccommand' the window
+shows the result as the command is typed. It is one undo step."
+  (run-substitute ed inv))
+(defex "&" (:args "[flags] [count]") (ed inv)
+  "Repeat the last :s on the lines, with new flags if any are given; && keeps its flags."
+  (run-substitute ed (progn (setf (exinv-args inv) (concatenate 'string "&" (exinv-args inv))) inv)))
+(defex "~" (:args "[flags] [count]") (ed inv)
+  "Repeat the last :s with the pattern last searched for in place of its own."
+  (run-substitute ed inv :use-search t :keep-flags t))
 
 ;;; Global
 
@@ -763,6 +847,7 @@ never holds the whole of it; marks on the range are put back on their lines."
           (commands (split-global-commands command)))
       (unwind-protect
            (dotimes (k (ts-size ts))
+             (check-interrupt)
              (when (and (ts-valid-p ts k) (eq b (editor-buffer ed)))
                (setf (cursor-line ed) (offset-line b (min (ts-offset ts k) (buffer-length b)))
                      (cursor-col ed) 0)
@@ -791,10 +876,16 @@ never holds the whole of it; marks on the range are put back on their lines."
       (run-global ed (exinv-line1 inv) (exinv-line2 inv) pat cmd
                   (if (exinv-bang inv) (not invert) invert)))))
 
-(defex "global" (:abbrev "g" :bang t :bar nil :default :all) (ed inv)
+(defex "global" (:abbrev "g" :args "/pattern/ command" :bang t :bar nil :default :all) (ed inv)
+  "Run an ex command on every line that matches a pattern; ! on every line that does not.
+The lines are found first and then the command is run on each, so :g/x/d
+and :g/x/m0 do what they say. Without a command the lines are shown. Commands
+are separated by |. Without a range it is the whole buffer, and all of it is
+one undo step."
   (global-command ed inv nil))
 
-(defex "vglobal" (:abbrev "v" :bar nil :default :all) (ed inv)
+(defex "vglobal" (:abbrev "v" :args "/pattern/ command" :bar nil :default :all) (ed inv)
+  "Run an ex command on every line that does not match a pattern: the same as :g!."
   (global-command ed inv t))
 
 ;;; :normal
@@ -806,7 +897,11 @@ never holds the whole of it; marks on the range are put back on their lines."
                do (execute-next-command ed))
       (pop-source ed src))))
 
-(defex "normal" (:abbrev "norm" :bang t :bar nil) (ed inv)
+(defex "normal" (:abbrev "norm" :args "keys" :bang t :bar nil) (ed inv)
+  "Type keys as in normal mode; with a range, on each of its lines.
+The cursor begins at the start of each line. Keys are written as in :map:
+<Esc> <CR> <C-w>. A command left unfinished is abandoned at the end of the
+keys. ! types them without your mappings."
   (let ((keys (parse-key-notation (exinv-args inv))))
     (when keys
       (if (zerop (exinv-naddr inv))
@@ -816,6 +911,7 @@ never holds the whole of it; marks on the range are put back on their lines."
                                               collect (line-start b l)))))
             (unwind-protect
                  (dotimes (k (ts-size ts))
+                   (check-interrupt)
                    (when (ts-valid-p ts k)
                      (set-cursor ed (offset-line b (min (ts-offset ts k) (buffer-length b))) 0)
                      (run-keys-to-completion ed keys :noremap (exinv-bang inv))))
@@ -851,7 +947,7 @@ never holds the whole of it; marks on the range are put back on their lines."
                      (#\^ (if (integerp v) (* (opt-value o) v) (concatenate 'string v (opt-value o))))
                      (t v)))))
           ((eql suffix #\?) (show-lines ed (list (format-option o))))
-          ((eql suffix #\&) (setf (opt-value o) (opt-default o)))
+          ((eql suffix #\&) (setf (option (opt-name o)) (opt-default o)))
           ((or (eql suffix #\!) inv)
            (unless (boolean-option-p o) (ex-error "Invalid argument: ~A" arg))
            (setf (opt-value o) (not (opt-value o))))
@@ -877,7 +973,13 @@ never holds the whole of it; marks on the range are put back on their lines."
     (when any (push (get-output-stream-string cur) out))
     (nreverse out)))
 
-(defex "set" (:abbrev "se" :range :none) (ed inv)
+(defex "set" (:abbrev "se" :args "[all | option ...]" :range :none) (ed inv)
+  "Show or change options.
+:set alone shows those that differ from their defaults, :set all every one.
+opt turns an option on and noopt off; invopt or opt! turns it over; opt? shows
+it; opt& gives it its default; opt=value sets it, and opt+=value and
+opt-=value add to and take from a number or add to text. Short names work:
+:set ts=4 noic."
   (let ((args (split-set-arguments (exinv-args inv))))
     (cond ((null args)
            (show-lines ed (loop for o in *option-list*
@@ -912,42 +1014,68 @@ never holds the whole of it; marks on the range are put back on their lines."
 (defun mapping-table (ed inv)
   (if (exinv-bang inv) (editor-insert-maps ed) (editor-normal-maps ed)))
 
-(defex "map" (:range :none :bang t :bar nil) (ed inv)
+(defex "map" (:args "[lhs [rhs]]" :range :none :bang t :bar nil) (ed inv)
+  "Show or define a mapping: keys that are typed as other keys in normal mode.
+:map alone lists the mappings, :map LHS shows one, :map LHS RHS defines it.
+Keys are written <Esc> <CR> <C-x> <Space> <lt> <Bar>. The keys of RHS are
+mapped in turn; :noremap prevents that. ! is for insert mode."
   (map-command ed inv (mapping-table ed inv) nil))
 
-(defex "noremap" (:abbrev "no" :range :none :bang t :bar nil) (ed inv)
+(defex "noremap" (:abbrev "no" :args "[lhs [rhs]]" :range :none :bang t :bar nil) (ed inv)
+  "Define a mapping whose result is typed as it is, not mapped again; ! for insert mode."
   (map-command ed inv (mapping-table ed inv) t))
 
-(defex "nnoremap" (:abbrev "nn" :range :none :bar nil) (ed inv)
+(defex "nnoremap" (:abbrev "nn" :args "[lhs [rhs]]" :range :none :bar nil) (ed inv)
+  "Define a normal-mode mapping whose result is not mapped again: the same as :noremap."
   (map-command ed inv (editor-normal-maps ed) t))
 
-(defex "inoremap" (:abbrev "ino" :range :none :bar nil) (ed inv)
+(defex "inoremap" (:abbrev "ino" :args "[lhs [rhs]]" :range :none :bar nil) (ed inv)
+  "Define an insert-mode mapping whose result is not mapped again: the same as :noremap!."
   (map-command ed inv (editor-insert-maps ed) t))
 
-(defex "imap" (:abbrev "im" :range :none :bar nil) (ed inv)
+(defex "imap" (:abbrev "im" :args "[lhs [rhs]]" :range :none :bar nil) (ed inv)
+  "Show or define a mapping for insert mode: the same as :map!."
   (map-command ed inv (editor-insert-maps ed) nil))
 
-(defex "unmap" (:abbrev "unm" :range :none :bang t :bar nil) (ed inv)
+(defex "unmap" (:abbrev "unm" :args "lhs" :range :none :bang t :bar nil) (ed inv)
+  "Remove a mapping; ! removes one of insert mode."
   (let ((keys (parse-key-notation (trim-blanks (exinv-args inv))))
         (table (mapping-table ed inv)))
     (unless (remhash keys table) (ex-error "No such mapping"))))
 
 ;;; Recovery
 
-(defex "recover" (:abbrev "rec" :range :none :bang t) (ed inv)
+(defex "recover" (:abbrev "rec" :args "[file]" :range :none :bang t) (ed inv)
+  "Restore the buffer from the swap file an earlier session left for its file.
+A swap file is written after 200 changes or 4 seconds without a key, and
+when the editor is killed. With a file name, that file is edited first.
+lvi -r lists the swap files there are."
   (let ((name (file-arg ed (exinv-args inv))))
     (when name
       (check-can-abandon ed inv)
       (edit-file ed name :discard (exinv-bang inv)))
     (recover-buffer ed)))
 
+(defex "discard" (:abbrev "disc" :range :none) (ed inv)
+  "Delete the swap files earlier sessions left for this file.
+The private copies of a large file that they need go too. A swap file that
+belongs to an lvi still running is left alone."
+  (let ((n (discard-stale-swaps ed)))
+    (if (zerop n)
+        (ex-error "No swap file from an earlier session for ~A" (buffer-display-name (editor-buffer ed)))
+        (set-message ed "~D swap file~:P deleted" n))))
+
 (defex "preserve" (:abbrev "pre" :range :none) (ed inv)
+  "Write the swap file now, without waiting for 200 changes or an idle moment."
   (let ((path (or (write-swap ed) (ex-error "Cannot write a swap file for this buffer"))))
     (set-message ed "File preserved in ~A" path)))
 
 ;;; Abbreviations
 
-(defex "abbreviate" (:abbrev "ab" :range :none :bar nil) (ed inv)
+(defex "abbreviate" (:abbrev "ab" :args "[word [expansion]]" :range :none :bar nil) (ed inv)
+  "Show or define an abbreviation: a word that insert mode replaces as it is typed.
+The word is replaced when a character that is not part of a word follows it.
+:ab alone lists the abbreviations."
   (let* ((args (trim-blanks (exinv-args inv)))
          (split (position-if #'blankp args))
          (table (editor-abbrevs ed)))
@@ -963,25 +1091,32 @@ never holds the whole of it; marks on the range are put back on their lines."
                  (ex-error "Abbreviation must be a keyword: ~A" lhs))
                (setf (gethash lhs table) (string-left-trim " 	" (subseq args split))))))))
 
-(defex "unabbreviate" (:abbrev "una" :range :none) (ed inv)
+(defex "unabbreviate" (:abbrev "una" :args "word" :range :none) (ed inv)
+  "Remove an abbreviation."
   (unless (remhash (trim-blanks (exinv-args inv)) (editor-abbrevs ed))
     (ex-error "No such abbreviation")))
 
 ;;; Shell, sourcing, misc
 
-(defex "!" (:bar nil :zero nil) (ed inv)
+(defex "!" (:args "command" :bar nil :zero nil) (ed inv)
+  "Run a shell command; with a range, replace the lines with what it makes of them.
+In the command % is the file's name, # the alternate file's, and ! the last
+command run; a backslash before one of them keeps it as it is."
   (let ((command (expand-shell-command ed (exinv-args inv))))
     (if (zerop (exinv-naddr inv))
         (run-shell-command ed command)
         (filter-lines ed (exinv-line1 inv) (exinv-line2 inv) command))))
 
 (defex "shell" (:abbrev "sh" :range :none) (ed inv)
+  "Start a shell; leaving it comes back to the editor."
   (run-shell-command ed (or (uiop:getenv "SHELL") (option :shell))))
 
 (defex "suspend" (:abbrev "sus" :range :none :bang t) (ed inv)
+  "Suspend the editor and return to the shell (^Z); fg there comes back."
   (if (editor-suspend-fn ed) (funcall (editor-suspend-fn ed)) (ex-error "Cannot suspend")))
 
 (defex "stop" (:abbrev "st" :range :none :bang t) (ed inv)
+  "Suspend the editor and return to the shell: the same as :suspend."
   (if (editor-suspend-fn ed) (funcall (editor-suspend-fn ed)) (ex-error "Cannot suspend")))
 
 (defun source-file (ed path)
@@ -992,20 +1127,27 @@ never holds the whole of it; marks on the range are put back on their lines."
                (unless (or (string= s "") (char= (char s 0) #\"))
                  (execute-ex-line ed s :record nil))))))
 
-(defex "source" (:abbrev "so" :range :none) (ed inv)
+(defex "source" (:abbrev "so" :args "file" :range :none) (ed inv)
+  "Run the ex commands in a file, one to a line.
+A line that begins with a double quote is a comment."
   (let ((path (file-arg ed (exinv-args inv))))
     (unless (and path (probe-file path)) (ex-error "Can't open file ~A" path))
     (source-file ed path)))
 
 (defex "nohlsearch" (:abbrev "noh" :range :none) (ed inv)
+  "Stop marking the matches of the last search, until the next search."
   (setf (editor-hl-suppressed ed) t))
 
 (defex "version" (:abbrev "ve" :range :none) (ed inv)
+  "Show the version of lvi and of the Lisp it runs in."
   (set-message ed "lvi ~A — a vi clone in Common Lisp (~A ~A)"
                (asdf:component-version (asdf:find-system "lvi" nil))
                (lisp-implementation-type) (lisp-implementation-version)))
 
-(defex "lisp" (:range :none :bar nil) (ed inv)
+(defex "lisp" (:args "form" :range :none :bar nil) (ed inv)
+  "Evaluate a Lisp form in the editor itself and show its values.
+The form is read in package LVI-USER, where *editor* is the editor:
+:lisp (option :tabstop). :eval is for the Lisp you are connected to."
   (let ((*package* (find-package '#:lvi-user))
         (*editor* ed))
     (handler-case
@@ -1014,6 +1156,7 @@ never holds the whole of it; marks on the range are put back on their lines."
       (error (e) (ex-error "~A" e)))))
 
 (defex "registers" (:abbrev "reg" :range :none) (ed inv)
+  "Show the contents of the registers that hold something."
   (show-lines ed (loop for ch across "\"0123456789abcdefghijklmnopqrstuvwxyz-.:/%+"
                        for r = (register-get ed ch)
                        when (and r (plusp (length (reg-text r))))
@@ -1023,6 +1166,7 @@ never holds the whole of it; marks on the range are put back on their lines."
                                            (subseq t1 0 (min 70 (length t1))))))))
 
 (defex "marks" (:range :none) (ed inv)
+  "Show the marks that are set, with their lines."
   (let ((b (editor-buffer ed)))
     (show-lines ed (cons "mark line  col text"
                          (loop for ch across "'abcdefghijklmnopqrstuvwxyz.^[]<>"

@@ -73,6 +73,7 @@
         (path (editor-swap-path ed)))
     (when (and path (option :swapfile) (file-buffer-p b))
       (ensure-swap-directory)
+      (let ((*interrupt-fn* nil))
       (let* ((pieces (and (buffer-sources b) t))
              (header (format nil "lvi-swap ~D~%hex: ~D~%pid: ~D~%file: ~A~%line: ~D~%col: ~D~%time: ~D~%~%"
                              (if pieces 2 1)
@@ -96,7 +97,7 @@
         (sb-posix:rename tmp path)
         (setf (editor-swap-root ed) (buffer-text b)
               (editor-swap-changes ed) 0)
-        path))))
+        path)))))
 
 (defun write-swap-pieces (r out)
   "Describe rope R on OUT: its sources, then each leaf as a file range or as text."
@@ -273,7 +274,27 @@ and every byte range is read and must hold the characters and lines it claims."
          ed
          (if (and info (pid-alive-p (getf info :pid)) (/= (getf info :pid) (sb-posix:getpid)))
              (format nil "Swap file exists: another lvi (pid ~D) is editing this file" (getf info :pid))
-             "Found a swap file from an earlier session: :recover restores it"))))))
+             "Found a swap file from an earlier session: :recover restores it, :discard deletes it"))))))
+
+(defun swap-file-copies (info)
+  "The private copies a swap file read by READ-SWAP needs, as native namestrings."
+  (remove-if-not #'private-copy-name-p (mapcar #'cdr (getf info :sources))))
+
+(defun discard-stale-swaps (ed)
+  "Delete the swap files earlier sessions left for the current buffer's file,
+with the private copies they need. Returns how many swap files went."
+  (let ((b (editor-buffer ed)) (gone 0))
+    (dolist (file (remove (editor-swap-path ed) (remove-if-not #'native-probe (swap-candidates b))
+                          :test #'equal))
+      (let ((info (ignore-errors (read-swap file))))
+        (when (and info (pid-alive-p (getf info :pid)) (/= (getf info :pid) (sb-posix:getpid)))
+          (vi-error "Another lvi (pid ~D) is using ~A" (getf info :pid) (file-namestring file)))
+        (dolist (copy (and info (swap-file-copies info)))
+          (ignore-errors (delete-file (uiop:parse-native-namestring copy))))
+        (when (ignore-errors (delete-file (uiop:parse-native-namestring file)) t)
+          (incf gone))))
+    (sweep-orphan-copies)
+    gone))
 
 (defun recover-buffer (ed &optional path)
   "Load the newest existing swap file (other than ours) into the current buffer."
@@ -304,8 +325,11 @@ and every byte range is read and must hold the characters and lines it claims."
                   for info = (and (not (equal (pathname-type f) "base"))
                                   (ignore-errors (read-swap (namestring f))))
                   when info
-                    collect (format nil "~A~%    file: ~A~%    pid: ~D~:[~; (still running)~]"
+                    collect (format nil "~A~%    file: ~A~%    pid: ~D~:[~; (still running)~]~@[~%    with its copy of the file: ~A~]"
                                     (file-namestring f)
                                     (let ((name (getf info :file))) (if (string= name "") "[No Name]" name))
-                                    (getf info :pid) (pid-alive-p (getf info :pid))))
+                                    (getf info :pid) (pid-alive-p (getf info :pid))
+                                    (let ((bytes (loop for copy in (swap-file-copies info)
+                                                       sum (or (file-size copy) 0))))
+                                      (and (plusp bytes) (megabytes bytes)))))
             (list (format nil "No swap files in ~A" dir))))))

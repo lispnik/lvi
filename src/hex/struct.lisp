@@ -215,7 +215,10 @@ OFFSET]) in TEXT. Returns how many templates."
                    (ex-error "Unknown type or template: ~A  (:structdef lists the templates)" name))))
     (parse-struct-fields (format nil "~{~A~^,~}" texts))))
 
-(defex "structdef" (:abbrev "structd" :range :none :bang t) (ed inv)
+(defex "structdef" (:abbrev "structd" :args "[name [fields]]" :range :none :bang t) (ed inv)
+  "Give a list of :struct fields a name, which is then a type: :structdef point i16 x, i16 y.
+With only a name it shows that template, with none it lists them all, and !
+removes one."
   (load-default-struct-files)
   (multiple-value-bind (match regs)
       (cl-ppcre:scan-to-strings "^\\s*(\\S+)\\s*(.*)$" (exinv-args inv))
@@ -236,7 +239,10 @@ OFFSET]) in TEXT. Returns how many templates."
              (set-message ed "Template ~A defined: :struct ~A reads it at the cursor"
                           (aref regs 0) (aref regs 0))))))
 
-(defex "structload" (:abbrev "structl" :range :none) (ed inv)
+(defex "structload" (:abbrev "structl" :args "[file]" :range :none) (ed inv)
+  "Read :struct templates from a file, written as  struct NAME { TYPE NAME, ... }.
+Without a file, ~/.lvi-structs. That file and ./.lvi-structs are read without
+asking the first time a template is needed."
   (let* ((name (or (file-arg ed (exinv-args inv))
                    (namestring (merge-pathnames ".lvi-structs" (user-homedir-pathname)))))
          (n (handler-case (load-struct-file (ex-pathname ed name))
@@ -639,7 +645,13 @@ the lines, each line's offset (or (offset . bytes)) and each line's writer."
                  collect (if (and bytes (plusp bytes)) (cons offset bytes) offset))
            (loop for row in rows collect (sixth row))))))))
 
-(defex "struct" (:abbrev "stru" :range :none) (ed inv)
+(defex "struct" (:abbrev "stru" :args "[count] type name, ... | auto" :range :none) (ed inv)
+  "Hex view: read the bytes at the cursor as named fields, shown as a list.
+Fields are TYPE NAME, separated by commas: u32le magic, u8 n, char[n] name. A
+template's name stands for its fields, and a count before them reads that many
+records. :struct auto, or :struct alone the first time, recognises ELF,
+Mach-O, PNG, ZIP and gzip files. Enter on a line of the list goes to the
+field. :help struct-fields lists the forms a field takes."
   (let* ((b (require-hex ed))
          (args (trim-blanks (exinv-args inv)))
          (args (cond ((string/= args "") (setf (editor-last-struct ed) args))
@@ -652,7 +664,10 @@ the lines, each line's offset (or (offset . bytes)) and each line's writer."
                         :writers writers
                         :refresh (lambda () (struct-results b args start))))))
 
-(defex "field" (:abbrev "fie" :range :none :bar nil) (ed inv)
+(defex "field" (:abbrev "fie" :args "value" :range :none :bar nil) (ed inv)
+  "In the list :struct shows: give the field on the cursor's line a new value.
+A number, the name of one of its values, text, hex digits, or the values of
+an array. It is written into the file's buffer, as one undo step there."
   (let* ((buffer (editor-buffer ed))
          (list (or (buffer-hexlist buffer)
                    (ex-error "Use :field VALUE on a line of the list that :struct shows")))

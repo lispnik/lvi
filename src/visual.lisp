@@ -90,48 +90,64 @@
   `(funcall (operator-fn (find-operator ,op-spec)) ed ,region-form (cmd-register cmd)))
 
 (defvisual visual-delete ("d" "x" "<Del>") () (ed region cmd)
+  "Delete the selection into a register."
   (visual-operator "d" region))
 
 (defvisual visual-delete-lines ("D" "X") () (ed region cmd)
+  "Delete the lines of the selection; in a block, from its left edge to the end of each line."
   (visual-operator "d" (if (region-block-p region)
                            (block-eol-region region)
                            (visual-linewise ed region))))
 
 (defvisual visual-yank ("y") () (ed region cmd)
+  "Copy the selection into a register."
   (visual-operator "y" region)
   (unless (region-block-p region)
     (goto-offset ed (region-start region))))
 
 (defvisual visual-yank-lines ("Y") () (ed region cmd)
+  "Copy the lines of the selection; in a block, from its left edge to the end of each line."
   (visual-operator "y" (if (region-block-p region)
                            (block-eol-region region)
                            (visual-linewise ed region))))
 
 (defvisual visual-change ("c" "s") () (ed region cmd)
+  "Delete the selection and insert in its place."
   (setf (visual-mode ed) nil)
   (visual-operator "c" region))
 
 (defvisual visual-change-lines ("C" "S" "R") () (ed region cmd)
+  "Change the lines of the selection; C in a block changes to the end of each line."
   (setf (visual-mode ed) nil)
   (visual-operator "c" (if (and (region-block-p region) (eql *visual-key* #\C))
                            (block-eol-region region)
                            (visual-linewise ed region))))
 
 (defvisual visual-shift-right (">") () (ed region cmd)
+  "Shift the selected lines right by 'shiftwidth', or by count times that."
   (shift-lines ed (region-start-line region) (region-end-line region) (or (cmd-count cmd) 1)))
 
 (defvisual visual-shift-left ("<lt>") () (ed region cmd)
+  "Shift the selected lines left by 'shiftwidth', or by count times that."
   (shift-lines ed (region-start-line region) (region-end-line region) (- (or (cmd-count cmd) 1))))
 
-(defvisual visual-toggle-case ("~") () (ed region cmd) (visual-operator "g~" region))
-(defvisual visual-downcase ("u") () (ed region cmd) (visual-operator "gu" region))
-(defvisual visual-upcase ("U") () (ed region cmd) (visual-operator "gU" region))
+(defvisual visual-toggle-case ("~") () (ed region cmd)
+  "Change upper case to lower and lower to upper in the selection."
+  (visual-operator "g~" region))
+(defvisual visual-downcase ("u") () (ed region cmd)
+  "Make the selection lower case."
+  (visual-operator "gu" region))
+(defvisual visual-upcase ("U") () (ed region cmd)
+  "Make the selection upper case."
+  (visual-operator "gU" region))
 
 (defvisual visual-join ("J") () (ed region cmd)
+  "Join the selected lines into one, with one space between them."
   (join-lines-at ed (region-start-line region)
                  (max 2 (1+ (- (region-end-line region) (region-start-line region))))))
 
 (defvisual visual-replace ("r") (:char-arg t) (ed region cmd)
+  "Replace every character of the selection with the one typed next."
   (when (region-block-p region)
     (return-from visual-replace (replace-block ed region (cmd-char cmd))))
   (let* ((b (editor-buffer ed))
@@ -141,12 +157,14 @@
     (goto-offset ed (region-start region))))
 
 (defvisual visual-swap-ends ("o") () (ed region cmd)
+  "Move the cursor to the other end of the selection."
   (let ((start (visual-start ed)))
     (setf (visual-start ed) (cons (cursor-line ed) (cursor-col ed)))
     (set-cursor ed (car start) (cdr start))
     :stay))
 
 (defvisual visual-swap-corner ("O") () (ed region cmd)
+  "In a block, move the cursor to the other corner on its line; otherwise like o."
   (if (eq (visual-mode ed) :block)
       ;; Other corner on the same line: swap screen columns.
       (let* ((b (editor-buffer ed))
@@ -161,31 +179,37 @@
   :stay)
 
 (defvisual visual-char-mode ("v") () (ed region cmd)
+  "Select by characters; from a selection of characters, leave visual mode."
   (if (eq (visual-mode ed) :char)
       nil
       (progn (setf (visual-mode ed) :char) :stay)))
 
 (defvisual visual-line-mode ("V") () (ed region cmd)
+  "Select by whole lines; from a selection of lines, leave visual mode."
   (if (eq (visual-mode ed) :line)
       nil
       (progn (setf (visual-mode ed) :line) :stay)))
 
 (defvisual visual-block-mode ("<C-v>") () (ed region cmd)
+  "Select a rectangle; from a rectangle, leave visual mode."
   (if (eq (visual-mode ed) :block)
       nil
       (progn (setf (visual-mode ed) :block) :stay)))
 
 (defvisual visual-ex (":") () (ed region cmd)
+  "Read an ex command that begins with the range of the selected lines: '<,'>."
   (setf (visual-mode ed) nil)
   (ex-prompt ed "'<,'>"))
 
 (defvisual visual-filter ("!") () (ed region cmd)
+  "Replace the selected lines with what a shell command makes of them."
   (setf (visual-mode ed) nil)
   (let ((command (read-cmdline ed ":'<,'>!")))
     (filter-lines ed (region-start-line region) (region-end-line region)
                   (expand-shell-command ed command))))
 
 (defvisual visual-put ("p" "P") () (ed region cmd)
+  "Replace the selection with a register's text; the text replaced goes to the unnamed register."
   (let ((r (register-get ed (cmd-register cmd)))
         (b (editor-buffer ed)))
     (unless r (vi-error "Nothing in register"))

@@ -40,10 +40,18 @@
                   (loop while (and (> start 0) (blankp (char s (1- start)))) do (decf start)))))
         (make-char-region b (+ ls start) (+ ls end))))))
 
-(deftextobject inner-word ("iw") (ed line col count) (word-object ed line col count nil nil))
-(deftextobject a-word ("aw") (ed line col count) (word-object ed line col count nil t))
-(deftextobject inner-bigword ("iW") (ed line col count) (word-object ed line col count t nil))
-(deftextobject a-bigword ("aW") (ed line col count) (word-object ed line col count t t))
+(deftextobject inner-word ("iw") (ed line col count)
+  "The word under the cursor, or the blanks if the cursor is on blanks."
+  (word-object ed line col count nil nil))
+(deftextobject a-word ("aw") (ed line col count)
+  "The word under the cursor with the blanks after it, or else those before it."
+  (word-object ed line col count nil t))
+(deftextobject inner-bigword ("iW") (ed line col count)
+  "The WORD under the cursor: a run of characters that are not blank."
+  (word-object ed line col count t nil))
+(deftextobject a-bigword ("aW") (ed line col count)
+  "The WORD under the cursor with the blanks after it, or else those before it."
+  (word-object ed line col count t t))
 
 ;;; Brackets
 
@@ -98,8 +106,12 @@ In Lisp code, brackets in strings and comments are not counted."
 (macrolet ((def-brackets (open close inner-keys around-keys)
              `(progn
                 (deftextobject ,(intern (format nil "INNER-~A" (char-name open))) ,inner-keys (ed line col count)
+                  ,(format nil "The text between the ~C ~C around the cursor, without them.
+A count takes that many pairs out from the cursor. In Lisp code, brackets in
+strings and comments are not counted." open close)
                   (bracket-object ed line col count ,open ,close nil))
                 (deftextobject ,(intern (format nil "AROUND-~A" (char-name open))) ,around-keys (ed line col count)
+                  ,(format nil "The text between the ~C ~C around the cursor, and the pair itself." open close)
                   (bracket-object ed line col count ,open ,close t)))))
   (def-brackets #\( #\) ("i(" "i)" "ib") ("a(" "a)" "ab"))
   (def-brackets #\[ #\] ("i[" "i]") ("a[" "a]"))
@@ -133,12 +145,24 @@ In Lisp code, brackets in strings and comments are not counted."
             (make-char-region b (+ ls start) (+ ls end)))
           (make-char-region b (+ ls a 1) (+ ls z))))))
 
-(deftextobject inner-double-quote ("i\"") (ed line col count) (quote-object ed line col #\" nil))
-(deftextobject a-double-quote ("a\"") (ed line col count) (quote-object ed line col #\" t))
-(deftextobject inner-single-quote ("i'") (ed line col count) (quote-object ed line col #\' nil))
-(deftextobject a-single-quote ("a'") (ed line col count) (quote-object ed line col #\' t))
-(deftextobject inner-backquote ("i`") (ed line col count) (quote-object ed line col #\` nil))
-(deftextobject a-backquote ("a`") (ed line col count) (quote-object ed line col #\` t))
+(deftextobject inner-double-quote ("i\"") (ed line col count)
+  "The text between the double quotes around the cursor, or of the next pair on the line."
+  (quote-object ed line col #\" nil))
+(deftextobject a-double-quote ("a\"") (ed line col count)
+  "The text in double quotes, with the quotes and the blanks after them."
+  (quote-object ed line col #\" t))
+(deftextobject inner-single-quote ("i'") (ed line col count)
+  "The text between the single quotes around the cursor, or of the next pair on the line."
+  (quote-object ed line col #\' nil))
+(deftextobject a-single-quote ("a'") (ed line col count)
+  "The text in single quotes, with the quotes and the blanks after them."
+  (quote-object ed line col #\' t))
+(deftextobject inner-backquote ("i`") (ed line col count)
+  "The text between the backquotes around the cursor, or of the next pair on the line."
+  (quote-object ed line col #\` nil))
+(deftextobject a-backquote ("a`") (ed line col count)
+  "The text in backquotes, with the backquotes and the blanks after them."
+  (quote-object ed line col #\` t))
 
 ;;; Paragraphs
 
@@ -163,5 +187,9 @@ In Lisp code, brackets in strings and comments are not counted."
             (loop while (and (> start 0) (empty-line-p b (1- start))) do (decf start)))))
     (make-line-region b start end)))
 
-(deftextobject inner-paragraph ("ip") (ed line col count) (paragraph-object ed line count nil))
-(deftextobject a-paragraph ("ap") (ed line col count) (paragraph-object ed line count t))
+(deftextobject inner-paragraph ("ip") (ed line col count)
+  "The paragraph the cursor is in: the lines up to a blank line, or a run of blank lines."
+  (paragraph-object ed line count nil))
+(deftextobject a-paragraph ("ap") (ed line col count)
+  "The paragraph the cursor is in, with the blank lines after it or else those before it."
+  (paragraph-object ed line count t))

@@ -5,16 +5,17 @@
 
 (in-package #:lvi)
 
-(defstruct opt name abbrev type value default doc)
+(defstruct opt name abbrev type value default doc on-change)
 
 (defvar *option-table* (make-hash-table :test 'equal)
   "Option name or abbreviation (lowercase string) -> OPT.")
 (defvar *option-list* '())
 
-(defun register-option (name type default abbrev doc)
+(defun register-option (name type default abbrev doc &optional on-change)
+  (require-doc (format nil "The option ~(~A~)" name) doc)
   (let* ((n (string-downcase (string name)))
          (o (make-opt :name n :abbrev abbrev :type type
-                      :value default :default default :doc doc)))
+                      :value default :default default :doc doc :on-change on-change)))
     (setf (gethash n *option-table*) o)
     (when abbrev (setf (gethash abbrev *option-table*) o))
     (setf *option-list*
@@ -22,9 +23,11 @@
                 #'string< :key #'opt-name))
     o))
 
-(defmacro defoption (name &key (type 'boolean) default abbrev doc)
-  "Declare an option. TYPE is a type specifier the value is checked against."
-  `(register-option ',name ',type ,default ,abbrev ,doc))
+(defmacro defoption (name &key (type 'boolean) default abbrev doc on-change)
+  "Declare an option. TYPE is a type specifier the value is checked against.
+DOC, which says what the option does, must be given. ON-CHANGE, if given, is a
+function called with the new value whenever one is set."
+  `(register-option ',name ',type ,default ,abbrev ,doc ,on-change))
 
 (defun find-option (name)
   (gethash (string-downcase (string name)) *option-table*))
@@ -39,7 +42,9 @@
     (unless o (vi-error "Unknown option: ~A" (string-downcase (string name))))
     (unless (typep value (opt-type o))
       (vi-error "Invalid argument: ~A=~A" (opt-name o) value))
-    (setf (opt-value o) value)))
+    (setf (opt-value o) value)
+    (when (opt-on-change o) (funcall (opt-on-change o) value))
+    value))
 
 (defun boolean-option-p (o) (eq (opt-type o) 'boolean))
 

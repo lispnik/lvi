@@ -111,7 +111,7 @@
     (when push (push origin (editor-tag-stack ed)))
     (setf (editor-match-index ed) index)
     (when (rest matches)
-      (set-message ed "~A (~D of ~D; :tnext :tprevious :tselect)"
+      (set-message ed "~A (~D of ~D; :cnext :cprevious :clist)"
                    (loc-label loc) (1+ index) (length matches)))))
 
 (defun set-matches (ed locs title)
@@ -155,7 +155,7 @@
 
 (defun show-match-list (ed)
   "Show the matches in the list buffer."
-  (unless (editor-matches ed) (vi-error "No matches: use ^], :tag or :xref first"))
+  (unless (editor-matches ed) (vi-error "No matches: use :grep, :make, ^], :tag or :xref first"))
   (let ((b (or (editor-list-buffer ed)
                (let ((nb (make-buffer)))
                  (setf (buffer-kind nb) :list
@@ -324,36 +324,52 @@
   (or (symbol-under-cursor ed) (vi-error "No identifier under cursor")))
 
 (defcommand tag-jump ("<C-]>") (:undo nil) (ed cmd)
+  "Go to the definition of the symbol under the cursor; ^T comes back.
+A connected Lisp is asked first, then the buffer is searched for a definition
+form, then a tags file. With several definitions it goes to the first: :cnext
+and :clist reach the others."
   (find-tag ed (symbol-at-cursor-or-lose ed)))
 
 (defcommand tag-pop ("<C-t>") (:undo nil) (ed cmd)
-  (pop-tag ed))
+  "Go back to where the last ^] or jump from a list came from.
+In the inspector, back to the object inspected before."
+  (let ((back (buffer-property (editor-buffer ed) :back-fn)))
+    (if back (funcall back ed) (pop-tag ed))))
 
-(defex "tag" (:abbrev "ta" :range :none) (ed inv)
+(defex "tag" (:abbrev "ta" :args "[name]" :range :none) (ed inv)
+  "Go to the definition of a name: the one given, or the symbol under the cursor (^]).
+A connected Lisp is asked first, then the buffer is searched for a definition
+form, then a tags file beside the file or in the working directory. ^T or
+:pop comes back."
   (let ((name (trim-blanks (exinv-args inv))))
     (find-tag ed (if (string= name "") (symbol-at-cursor-or-lose ed) name))))
 
 (defex "pop" (:abbrev "po" :range :none) (ed inv)
+  "Go back to where the last jump to a definition or a match came from (^T)."
   (pop-tag ed))
 
 (defun step-match (ed delta)
   (let ((n (length (editor-matches ed))))
-    (when (zerop n) (vi-error "No matches: use ^], :tag or :xref first"))
+    (when (zerop n) (vi-error "No matches: use :grep, :make, ^], :tag or :xref first"))
     (let ((index (+ (editor-match-index ed) delta)))
       (unless (< -1 index n) (vi-error "No more matches"))
       (jump-to-match ed index)
       (unless (rest (editor-matches ed)) (set-message ed "Only one match")))))
 
 (defex "tnext" (:abbrev "tn" :range :none) (ed inv)
+  "Go to the next match of the match list: the same as :cnext."
   (step-match ed 1))
 
 (defex "tprevious" (:abbrev "tp" :range :none) (ed inv)
+  "Go to the previous match of the match list: the same as :cprevious."
   (step-match ed -1))
 
 (defex "tNext" (:abbrev "tN" :range :none) (ed inv)
+  "Go to the previous match of the match list: the same as :cprevious."
   (step-match ed -1))
 
-(defex "tselect" (:abbrev "ts" :range :none) (ed inv)
+(defex "tselect" (:abbrev "ts" :args "[number]" :range :none) (ed inv)
+  "Go to a match by its number; without a number, show the match list."
   (let ((arg (trim-blanks (exinv-args inv))))
     (if (string= arg "")
         (show-match-list ed)
@@ -396,7 +412,11 @@
                             (show-match-list ed))))))
                :package (buffer-package ed))))
 
-(defex "xref" (:abbrev "xr" :range :none) (ed inv)
+(defex "xref" (:abbrev "xr" :args "[kind] [name]" :range :none) (ed inv)
+  "List where a Lisp name is used, as the connected Lisp knows it.
+A kind, then a name (else the symbol under the cursor): calls (the default:
+who calls it), callees, references, binds, sets, macroexpands, specializes.
+The places become the match list."
   (let* ((words (split-sequence-blanks (exinv-args inv)))
          (known (and words (assoc (first words) *xref-kinds* :test #'string-equal))))
     (cond ((null words) (xref-remote ed "calls" (symbol-at-cursor-or-lose ed)))

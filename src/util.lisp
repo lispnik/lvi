@@ -6,6 +6,40 @@
 (in-package #:lvi)
 
 (declaim (inline blankp))
+;;; Documentation
+;;;
+;;; Whatever adds something the user can do says what it does: a key, an ex
+;;; command, an option, a hook. The definition forms take a documentation
+;;; string where DEFUN takes one and refuse a definition without it, so :help
+;;; and g? never have nothing to say. The first line is the summary shown in
+;;; lists and on the message line; the lines after it say more.
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun require-doc (what doc)
+    "DOC if it is a documentation string that says something; else an error that names WHAT."
+    (unless (and (stringp doc) (find-if #'alphanumericp doc))
+      (error "~A has no documentation: say what it does in a string, where DEFUN takes one" what))
+    doc)
+
+  (defun take-docstring (what body)
+    "(values docstring forms) for BODY, the body of a definition of WHAT, which must begin with a string."
+    (values (require-doc what (first body)) (rest body))))
+
+(defun doc-summary (doc)
+  "The first line of documentation string DOC."
+  (let ((nl (position #\Newline doc)))
+    (string-trim " " (if nl (subseq doc 0 nl) doc))))
+
+(defun doc-details (doc)
+  "The lines of DOC after the first, each trimmed, without blank lines at either end."
+  (let ((nl (position #\Newline doc)))
+    (and nl
+         (let ((lines (mapcar (lambda (l) (string-trim " " l))
+                              (uiop:split-string (subseq doc (1+ nl)) :separator '(#\Newline)))))
+           (loop while (and lines (string= (first lines) "")) do (pop lines))
+           (loop while (and lines (string= (car (last lines)) "")) do (setf lines (butlast lines)))
+           lines))))
+
 (defun blankp (ch)
   (and ch (or (char= ch #\Space) (char= ch #\Tab))))
 

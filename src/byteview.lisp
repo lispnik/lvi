@@ -87,7 +87,28 @@
       ;; Not joined with ROPE-CONCAT, which would read small file leaves to merge them.
       (values (leaves-to-rope parts) '(:hex)))))
 
+(defvar *free-disk-bytes* nil "Overrides what FREE-DISK-BYTES finds (tests).")
+(defparameter +disk-margin-bytes+ (* 32 1024 1024) "Room left free after writing a private copy.")
+
+(defun free-disk-bytes (directory)
+  "Bytes the user can still write under DIRECTORY, or NIL if that cannot be told."
+  (or *free-disk-bytes*
+      (ignore-errors
+       (multiple-value-bind (match regs)
+           (cl-ppcre:scan-to-strings
+            "\\s\\d+\\s+\\d+\\s+(\\d+)\\s+\\d+%"
+            (uiop:run-program (list "df" "-Pk" directory) :output :string))
+         (and match (* 1024 (parse-integer (aref regs 0))))))))
+
+(defun megabytes (bytes) (format nil "~,1F MB" (/ bytes 1048576)))
+
 (defun large-bytes-to-text (b rope)
+  ;; The text view of changed bytes is a second copy of the file: say no before the disk fills.
+  (let ((free (free-disk-bytes (ensure-swap-directory)))
+        (need (rope-chars rope)))
+    (when (and free (< free (+ need +disk-margin-bytes+)))
+      (vi-error "No room for a text view of this file: ~A needed, ~A free in ~A"
+                (megabytes need) (megabytes free) (swap-directory))))
   (let ((copy (private-copy-path b)))
     (handler-bind ((error (lambda (e) (declare (ignore e))
                             (ignore-errors (delete-file (uiop:parse-native-namestring copy))))))
@@ -117,6 +138,78 @@
               (setf (gethash rope memo) (list tag new new-tag)
                     (gethash new memo) (list new-tag rope tag))
               (values new new-tag))))))
+
+;;; Private copies that are no longer read
+;;;
+;;; Each text view made from changed bytes of a large file is a new private
+;;; copy. A copy is needed for as long as the text, what was saved, or an undo
+;;; step reads from it, and after that it is only disk space.
+
+(defun note-rope-sources (r seen live)
+  "Mark in table LIVE each source that a leaf of rope R reads. SEEN holds the
+nodes already walked, so that what ropes share is walked once."
+  (labels ((walk (n)
+             (unless (or (= (rope-mem n) (rope-chars n)) (gethash n seen))
+               (setf (gethash n seen) t)
+               (if (branch-p n)
+                   (progn (walk (branch-left n)) (walk (branch-right n)))
+                   (setf (gethash (%leaf-source n) live) t)))))
+    (walk r)))
+
+;; The comparison's structure is defined later, in hex/diff.lisp.
+(declaim (notinline hexdiff-text-a hexdiff-text-b))
+
+(defun buffer-kept-ropes (b)
+  "Every rope B may read again."
+  (let ((d (buffer-hex-diff b)))
+    (remove nil (list* (buffer-text b) (buffer-saved-text b) (buffer-swap-root b) (buffer-seen-root b)
+                       (and d (hexdiff-text-a d)) (and d (hexdiff-text-b d))
+                       (append (mapcar #'first (buffer-undo-list b))
+                               (mapcar #'first (buffer-redo-list b))
+                               (mapcar #'unode-text (buffer-undo-nodes b)))))))
+
+(defun collect-buffer-sources (ed b)
+  "Close and delete the private copies of B that nothing reads any more.
+Returns how many files went."
+  (let* ((seen (make-hash-table :test 'eq))
+         (live (make-hash-table :test 'eq))
+         (memo (buffer-view-memo b))
+         (kept (buffer-kept-ropes b)))
+    (dolist (r kept) (note-rope-sources r seen live))
+    ;; The other view of the text, and of what is saved, is kept: going back to it is then free.
+    (dolist (r (list (buffer-text b) (buffer-saved-text b)))
+      (let ((known (gethash r memo)))
+        (when known (note-rope-sources (second known) seen live))))
+    (dolist (source (buffer-sources b))
+      ;; A source that reads another's file as bytes needs that file.
+      (when (and (gethash source live) (file-source-twin-of source))
+        (setf (gethash (file-source-twin-of source) live) t))
+      (when (file-source-out source) (setf (gethash source live) t)))
+    ;; Forget the other view of ropes that are gone, or that would need a dead copy.
+    (flet ((readable-p (r)
+             (let ((needs (make-hash-table :test 'eq)))
+               (note-rope-sources r (make-hash-table :test 'eq) needs)
+               (loop for source being the hash-keys of needs always (gethash source live)))))
+      (let ((drop '()))
+        (maphash (lambda (r known)
+                   (unless (and (or (member r kept) (member (second known) kept))
+                                (readable-p r) (readable-p (second known)))
+                     (push r drop)))
+                 memo)
+        (dolist (r drop) (remhash r memo))))
+    (let ((dead (remove-if (lambda (source) (gethash source live)) (buffer-sources b))))
+      (when dead
+        ;; A swap file on disk may name a copy that is about to go: write it afresh first.
+        (let ((swap (buffer-swap-path b)))
+          (when (and swap (native-probe swap))
+            (unless (and (eq b (editor-buffer ed)) (ignore-errors (write-swap ed)))
+              (return-from collect-buffer-sources 0))))
+        (dolist (source dead)
+          (close-file-source source :delete (null (file-source-twin-of source))))
+        (setf (buffer-sources b) (set-difference (buffer-sources b) dead))
+        (clrhash *leaf-cache*)
+        (setf *hot-leaf* nil *hot-text* nil))
+      (count-if-not #'file-source-twin-of dead))))
 
 (defun view-cursor (from line col to to-hex)
   "Where the place LINE COL of rope FROM is in TO, the same file in the other
@@ -190,6 +283,7 @@ view: (values line col). Both have the same newlines, so the line is the same."
               ;; Changing view is not a change to undo.
               (setf *undo-touched* t)
               (maybe-spill-buffer b)
+              (collect-buffer-sources ed b)
               (setf (cursor-line ed) line (cursor-col ed) col)
               (clamp-cursor ed)
               (if (hex-buffer-p b)

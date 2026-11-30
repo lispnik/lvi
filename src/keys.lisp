@@ -58,6 +58,7 @@
   (cond ((keywordp key) (format nil "<~:(~A~)>" key))
         ((eql key +esc+) "<Esc>")
         ((eql key +cr+) "<CR>")
+        ((eql key +tab+) "<Tab>")
         ((eql key #\Space) "<Space>")
         ((< (char-code key) 32) (format nil "^~C" (code-char (+ 64 (char-code key)))))
         ((= (char-code key) 127) "^?")

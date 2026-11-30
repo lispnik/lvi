@@ -25,12 +25,17 @@
             (1+ (if current (cursor-line ed) (or (first (buffer-saved-cursor b)) 0))))))
 
 (defex "buffers" (:abbrev "buffers" :range :none) (ed inv)
+  "List the buffers: the same as :ls."
   (show-lines ed (mapcar (lambda (b) (buffer-list-line ed b)) (file-buffers ed))))
 
 (defex "ls" (:range :none) (ed inv)
+  "List the buffers, with their numbers.
+% is the current buffer, # the alternate, a one shown in a window, h one that
+is hidden, + one with unsaved changes."
   (show-lines ed (mapcar (lambda (b) (buffer-list-line ed b)) (file-buffers ed))))
 
 (defex "files" (:range :none) (ed inv)
+  "List the buffers: the same as :ls."
   (show-lines ed (mapcar (lambda (b) (buffer-list-line ed b)) (file-buffers ed))))
 
 (defun find-buffer-by-argument (ed arg)
@@ -53,7 +58,10 @@
       (check-can-abandon ed inv)
       (show-file-buffer ed target))))
 
-(defex "buffer" (:abbrev "b" :range :none :bang t) (ed inv)
+(defex "buffer" (:abbrev "b" :args "[number | name]" :range :none :bang t) (ed inv)
+  "Show a buffer in this window, by its number or part of its name.
+Without an argument it shows this buffer's name and state, as ^G does. ! leaves a buffer
+with unsaved changes hidden."
   (let ((arg (trim-blanks (exinv-args inv))))
     (if (string= arg "")
         (file-info-message ed)
@@ -62,14 +70,22 @@
             (when (eq (buffer-kind (editor-buffer ed)) :file) (check-can-abandon ed inv))
             (show-file-buffer ed target))))))
 
-(defex "bnext" (:abbrev "bn" :range :none :bang t) (ed inv) (step-buffer ed inv 1))
-(defex "bprevious" (:abbrev "bp" :range :none :bang t) (ed inv) (step-buffer ed inv -1))
-(defex "bNext" (:abbrev "bN" :range :none :bang t) (ed inv) (step-buffer ed inv -1))
+(defex "bnext" (:abbrev "bn" :range :none :bang t) (ed inv)
+  "Show the next buffer of the list in this window."
+  (step-buffer ed inv 1))
+(defex "bprevious" (:abbrev "bp" :range :none :bang t) (ed inv)
+  "Show the previous buffer of the list in this window."
+  (step-buffer ed inv -1))
+(defex "bNext" (:abbrev "bN" :range :none :bang t) (ed inv)
+  "Show the previous buffer of the list in this window: the same as :bprevious."
+  (step-buffer ed inv -1))
 
 (defun new-empty-buffer (ed)
   (register-buffer ed (make-buffer)))
 
-(defex "bdelete" (:abbrev "bd" :range :none :bang t) (ed inv)
+(defex "bdelete" (:abbrev "bd" :args "[number | name]" :range :none :bang t) (ed inv)
+  "Take a buffer out of the list: the current one, or one named by number or name.
+Refused while it has unsaved changes; ! discards them."
   (let* ((arg (trim-blanks (exinv-args inv)))
          (target (if (string= arg "") (editor-buffer ed) (find-buffer-by-argument ed arg))))
     (unless (eq (buffer-kind target) :file) (ex-error "Not a file buffer"))
@@ -104,22 +120,34 @@
         (close-window ed)
         (error e)))))
 
-(defex "split" (:abbrev "sp" :range :none) (ed inv) (split-and-edit ed inv :stacked))
-(defex "vsplit" (:abbrev "vs" :range :none) (ed inv) (split-and-edit ed inv :side))
-(defex "new" (:range :none) (ed inv) (split-and-edit ed inv :stacked :new t))
-(defex "vnew" (:abbrev "vne" :range :none) (ed inv) (split-and-edit ed inv :side :new t))
+(defex "split" (:abbrev "sp" :args "[file]" :range :none) (ed inv)
+  "Split the window in two, one above the other (^W s); with a name, show that file in the new one."
+  (split-and-edit ed inv :stacked))
+(defex "vsplit" (:abbrev "vs" :args "[file]" :range :none) (ed inv)
+  "Split the window in two, side by side (^W v); with a name, show that file in the new one."
+  (split-and-edit ed inv :side))
+(defex "new" (:args "[file]" :range :none) (ed inv)
+  "Split the window and start an empty buffer in the new one (^W n)."
+  (split-and-edit ed inv :stacked :new t))
+(defex "vnew" (:abbrev "vne" :args "[file]" :range :none) (ed inv)
+  "Split the window side by side and start an empty buffer in the new one."
+  (split-and-edit ed inv :side :new t))
 
-(defex "sbuffer" (:abbrev "sb" :range :none) (ed inv)
+(defex "sbuffer" (:abbrev "sb" :args "number | name" :range :none) (ed inv)
+  "Split the window and show a buffer, named by number or name, in the new one."
   (let ((target (find-buffer-by-argument ed (trim-blanks (exinv-args inv)))))
     (split-window ed :stacked)
     (show-file-buffer ed target)))
 
 (defex "close" (:abbrev "clo" :range :none :bang t) (ed inv)
+  "Close this window (^W c); its buffer stays in the list.
+Refused if that would hide unsaved changes; ! closes it anyway."
   (unless (rest (editor-windows ed)) (ex-error "Cannot close the last window"))
   (check-can-abandon ed inv)
   (close-window ed))
 
 (defex "only" (:abbrev "on" :range :none :bang t) (ed inv)
+  "Close every window but this one (^W o)."
   (only-window ed))
 
 (defun cycle-window (ed delta &optional count)
@@ -138,30 +166,44 @@
       (select-window ed w))))
 
 (defcommand window-split ("<C-w>s" "<C-w>S" "<C-w><C-s>") (:undo nil) (ed cmd)
+  "Split the window in two, one above the other, both showing this buffer."
   (split-window ed :stacked))
 (defcommand window-vsplit ("<C-w>v" "<C-w><C-v>") (:undo nil) (ed cmd)
+  "Split the window in two side by side, both showing this buffer."
   (split-window ed :side))
 (defcommand window-new ("<C-w>n" "<C-w><C-n>") (:undo nil) (ed cmd)
+  "Split the window and show a new, empty buffer in the new one."
   (execute-ex-line ed "new" :record nil))
 (defcommand window-close ("<C-w>c") (:undo nil) (ed cmd)
+  "Close the window; its buffer stays in the buffer list."
   (execute-ex-line ed "close" :record nil))
 (defcommand window-quit ("<C-w>q" "<C-w><C-q>") (:undo nil) (ed cmd)
+  "Close the window, or quit from the last one: :q."
   (execute-ex-line ed "quit" :record nil))
 (defcommand window-only ("<C-w>o" "<C-w><C-o>") (:undo nil) (ed cmd)
+  "Close every window but this one."
   (only-window ed))
 (defcommand window-next ("<C-w>w" "<C-w><C-w>") (:undo nil) (ed cmd)
+  "Go to the next window, or to window count."
   (cycle-window ed 1 (cmd-count cmd)))
 (defcommand window-previous ("<C-w>W" "<C-w>p" "<C-w><C-p>") (:undo nil) (ed cmd)
+  "Go to the previous window."
   (cycle-window ed -1))
 (defcommand window-down ("<C-w>j" "<C-w><C-j>" "<C-w><Down>") (:undo nil) (ed cmd)
+  "Go to the window below."
   (move-window ed :down (cmd-count cmd)))
 (defcommand window-up ("<C-w>k" "<C-w><C-k>" "<C-w><Up>") (:undo nil) (ed cmd)
+  "Go to the window above."
   (move-window ed :up (cmd-count cmd)))
 (defcommand window-left ("<C-w>h" "<C-w><C-h>" "<C-w><Left>") (:undo nil) (ed cmd)
+  "Go to the window to the left."
   (move-window ed :left (cmd-count cmd)))
 (defcommand window-right ("<C-w>l" "<C-w><C-l>" "<C-w><Right>") (:undo nil) (ed cmd)
+  "Go to the window to the right."
   (move-window ed :right (cmd-count cmd)))
 (defcommand window-first ("<C-w>t" "<C-w><C-t>") (:undo nil) (ed cmd)
+  "Go to the first window: the one at the top left."
   (cycle-window ed 0 1))
 (defcommand window-last ("<C-w>b" "<C-w><C-b>") (:undo nil) (ed cmd)
+  "Go to the last window: the one at the bottom right."
   (cycle-window ed 0 (window-count ed)))

@@ -16,6 +16,12 @@ A LEFT tracker stays put when text is inserted exactly at it."
   (valid t)
   (left nil))
 
+(defstruct (unode (:constructor make-unode (seq text tag line col parent time)))
+  "One text the buffer has held. LINE and COL are where the cursor was before
+the change that made it; TIME is when that was, in universal time."
+  seq text tag line col parent time
+  (written nil))
+
 (defclass buffer ()
   ((text :initform +empty-rope+ :accessor buffer-text)
    (pathname :initform nil :initarg :pathname :accessor buffer-pathname)
@@ -25,6 +31,9 @@ A LEFT tracker stays put when text is inserted exactly at it."
    (tracker-sets :initform '() :accessor buffer-tracker-sets)
    (undo-list :initform '() :accessor buffer-undo-list)
    (redo-list :initform '() :accessor buffer-redo-list)
+   (undo-nodes :initform '() :accessor buffer-undo-nodes
+               :documentation "Every text the buffer has held that undo can still reach, newest first (see UNODE).")
+   (undo-seq :initform 0 :accessor buffer-undo-seq)
    (line-ending :initform :lf :accessor buffer-line-ending)
    (missing-eol :initform nil :accessor buffer-missing-eol)
    (binary :initform nil :accessor buffer-binary
@@ -41,7 +50,7 @@ A LEFT tracker stays put when text is inserted exactly at it."
    (properties :initform '() :accessor buffer-properties
                :documentation "A plist for what only part of the editor knows about: see BUFFER-PROPERTY.")
    (kind :initform :file :accessor buffer-kind
-         :documentation ":file, :repl, :list, :help, :history or :hexlist")
+         :documentation ":file, :repl, :list, :help, :history, :hexlist or :view")
    (syntax-cache :initform nil :accessor buffer-syntax-cache)
    (number :initform nil :accessor buffer-number
            :documentation "Position in the editor's buffer list, once it is in it.")
@@ -79,6 +88,8 @@ here, as does the window that lists its results."
           (buffer-saved-text b) r
           (buffer-undo-list b) '()
           (buffer-redo-list b) '()
+          (buffer-undo-nodes b) '()
+          (buffer-undo-seq b) 0
           (buffer-trackers b) '()
           (buffer-tracker-sets b) '())
     (clrhash (buffer-marks b))
@@ -90,6 +101,8 @@ here, as does the window that lists its results."
        (not (eq (buffer-text b) (buffer-saved-text b)))))
 
 (defun mark-buffer-saved (b)
+  (let ((node (find (buffer-text b) (buffer-undo-nodes b) :key #'unode-text :test #'eq)))
+    (when node (setf (unode-written node) t)))
   (setf (buffer-saved-text b) (buffer-text b)))
 
 (defun buffer-length (b) (rope-chars (buffer-text b)))
@@ -143,6 +156,7 @@ are those of the text when MAP-LINES was called, whatever FN does to the buffer.
     (when (> start end) (return-from map-lines nil))
     (let ((off (line-start b start)))
       (loop
+        (check-interrupt)
         (let* ((chunk-end (min total (+ off +line-chunk+)))
                (chunk (rope-substring r off chunk-end))
                (pos 0))
@@ -176,6 +190,7 @@ are those of the text when MAP-LINES was called, whatever FN does to the buffer.
   (let* ((r (buffer-text b))
          (line start))
     (loop while (>= line end) do
+      (check-interrupt)
       (let* ((first (max end (- line 400)))
              (chunk (rope-substring r (line-start b first) (line-end b line)))
              (lines (split-lines chunk)))
@@ -321,8 +336,62 @@ are those of the text when MAP-LINES was called, whatever FN does to the buffer.
 (defun record-undo (b old-text line col)
   ;; An undo step is (rope line col view): the view says how to read the rope
   ;; if the buffer has since changed between text and hex.
-  (push (list old-text line col (buffer-view-tag b)) (buffer-undo-list b))
-  (let ((levels (option :undolevels)))
-    (when (> (length (buffer-undo-list b)) (max 1 levels))
-      (setf (buffer-undo-list b) (subseq (buffer-undo-list b) 0 (max 1 levels)))))
-  (setf (buffer-redo-list b) '()))
+  (let ((parent (undo-node-for b old-text)))
+    (push (list old-text line col (buffer-view-tag b)) (buffer-undo-list b))
+    (let ((levels (max 1 (option :undolevels))))
+      (when (> (length (buffer-undo-list b)) levels)
+        (setf (buffer-undo-list b) (subseq (buffer-undo-list b) 0 levels)))
+      (setf (buffer-redo-list b) '())
+      (add-unode b (buffer-text b) (buffer-view-tag b) line col parent)
+      (trim-unodes b (1+ levels)))))
+
+;;; The undo tree
+;;;
+;;; The undo and redo lists are one path through the texts the buffer has held:
+;;; back to the oldest, and forward along the changes last undone. A change made
+;;; after an undo starts another path, and the texts on the one it left would
+;;; be out of reach. So every text is also kept as a node that knows the text
+;;; it was made from. u and ^R still walk the lists; g- g+ :earlier and :later
+;;; (undotree.lisp) go to any node, and make the lists the path through it.
+
+(defun find-unode (b text)
+  (find text (buffer-undo-nodes b) :key #'unode-text :test #'eq))
+
+(defun add-unode (b text tag line col parent &optional (time (get-universal-time)))
+  (let ((node (make-unode (incf (buffer-undo-seq b)) text tag line col parent time)))
+    (push node (buffer-undo-nodes b))
+    node))
+
+(defun trim-unodes (b keep)
+  "Forget the oldest nodes beyond KEEP."
+  (let ((nodes (buffer-undo-nodes b)))
+    (when (> (length nodes) keep)
+      (let ((dropped (nthcdr keep nodes)))
+        (setf (buffer-undo-nodes b) (subseq nodes 0 keep))
+        (dolist (n (buffer-undo-nodes b))
+          (when (member (unode-parent n) dropped) (setf (unode-parent n) nil)))))))
+
+(defun rebuild-undo-nodes (b current &optional time-of)
+  "Make the nodes anew from the undo and redo lists, which lead away from rope
+CURRENT. TIME-OF, if given, maps a rope to the time it was made."
+  (setf (buffer-undo-nodes b) '()
+        (buffer-undo-seq b) -1)
+  (flet ((add (text tag line col parent)
+           (add-unode b text tag line col parent
+                      (or (and time-of (funcall time-of text)) (get-universal-time)))))
+    (let ((node nil) (line 0) (col 0))
+      ;; Oldest first: each undo step holds the text before a change and where the cursor was.
+      (dolist (entry (reverse (buffer-undo-list b)))
+        (destructuring-bind (text l c &optional tag) entry
+          (setf node (add text tag line col node)
+                line l col c)))
+      (setf node (add current (buffer-view-tag b) line col node))
+      (let ((here node))
+        (dolist (entry (buffer-redo-list b))
+          (destructuring-bind (text l c &optional tag) entry
+            (setf node (add text tag l c node))))
+        here))))
+
+(defun undo-node-for (b text)
+  "The node for rope TEXT, which is the buffer's text or was a moment ago."
+  (or (find-unode b text) (rebuild-undo-nodes b text)))

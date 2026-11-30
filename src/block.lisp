@@ -168,6 +168,7 @@ repeat the typed text on the other lines."
 ;;; Visual commands specific to blocks
 
 (defvisual visual-block-insert ("I") () (ed region cmd)
+  "Insert text before the selection; in a block, the same text before it on every line."
   (setf (visual-mode ed) nil)
   (if (region-block-p region)
       (block-insert ed region :before)
@@ -177,6 +178,7 @@ repeat the typed text on the other lines."
              (start-insert ed (cursor-col ed) (make-cmd)))))
 
 (defvisual visual-block-append ("A") () (ed region cmd)
+  "Insert text after the selection; in a block, the same text after it on every line."
   (setf (visual-mode ed) nil)
   (if (region-block-p region)
       (block-insert ed region :after)

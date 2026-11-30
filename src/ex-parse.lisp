@@ -12,6 +12,8 @@
 
 (defstruct excmd
   name abbrev fn
+  (args "")          ; what follows the name, for :help: "[file]"
+  doc
   (range :lines)     ; :none :line :lines
   bang               ; accepts !
   (bar t)            ; | ends the arguments
@@ -30,13 +32,15 @@
                 (list def)))
   (excmd-name def))
 
-(defmacro defex (name (&key abbrev (range :lines) bang (bar t) zero (default :current))
+(defmacro defex (name (&key abbrev (args "") (range :lines) bang (bar t) zero (default :current))
                  (ed inv) &body body)
-  "Define ex command NAME (a string). ABBREV is the shortest accepted prefix.
-BODY can leave early with (return-from ex ...)."
-  `(register-ex (make-excmd :name ,name :abbrev ,(or abbrev name)
-                            :range ,range :bang ,bang :bar ,bar :zero ,zero :default ,default
-                            :fn (lambda (,ed ,inv) (declare (ignorable ,ed ,inv)) (block ex ,@body)))))
+  "Define ex command NAME (a string). ABBREV is the shortest accepted prefix
+and ARGS what :help shows after the name. BODY begins with a documentation
+string and can leave early with (return-from ex ...)."
+  (multiple-value-bind (doc body) (take-docstring (format nil "The ex command ~A" name) body)
+    `(register-ex (make-excmd :name ,name :abbrev ,(or abbrev name) :args ,args :doc ,doc
+                              :range ,range :bang ,bang :bar ,bar :zero ,zero :default ,default
+                              :fn (lambda (,ed ,inv) (declare (ignorable ,ed ,inv)) (block ex ,@body))))))
 
 (defun find-ex-command (name)
   (or (find name *ex-commands* :key #'excmd-name :test #'string=)

@@ -172,6 +172,8 @@ file. With BYTES the buffer becomes a hex view: one character for each byte."
     ;; A large file: read it lazily if a private copy can be made.
     (multiple-value-bind (lines chars converted)
         (handler-case (load-file-lazily b path :bytes bytes)
+          ;; ^C stops the load; it must not start again the slow way.
+          (interrupted (e) (error e))
           (error () nil))
       (when lines
         (return-from load-file-into-buffer (values lines chars converted)))))
@@ -222,7 +224,9 @@ temporary file and rename, unless PATH is a link."
          (name (namestring path))
          (stat (ignore-errors (sb-posix:lstat name)))
          (in-place (and stat (or (= (logand (sb-posix:stat-mode stat) #o170000) #o120000)
-                                 (> (sb-posix:stat-nlink stat) 1)))))
+                                 (> (sb-posix:stat-nlink stat) 1))))
+         ;; Half a file is worse than a wait: writing is not stopped by ^C.
+         (*interrupt-fn* nil))
     (flet ((write-to (target)
              (with-open-file (out target :direction :output :element-type '(unsigned-byte 8)
                                          :if-exists :supersede :if-does-not-exist :create)

@@ -547,7 +547,11 @@ stdin through :read-string), else :simple (eval-and-grab-output).")
                          (show-lines ed lines)))
                      (set-error-message ed (format nil "Evaluation aborted: ~A" (second result))))))))
 
-(defex "repl" (:range :none) (ed inv)
+(defex "repl" (:args "[[host:]port]" :range :none) (ed inv)
+  "Connect to a Swank server and open the REPL buffer.
+A port, or host:port; without either, 127.0.0.1:4005 or lvi's own server.
+When already connected, :repl alone goes to the REPL buffer. Enter there
+sends the input once its brackets balance."
   (let ((args (trim-blanks (exinv-args inv)))
         (repl (current-repl ed)))
     (if (and repl (string= args "") (not (conn-closed (repl-connection repl))))
@@ -557,22 +561,28 @@ stdin through :read-string), else :simple (eval-and-grab-output).")
     (setf (editor-mode ed) :normal)))
 
 (defex "disconnect" (:range :none) (ed inv)
+  "Close the connection to the Lisp."
   (let ((repl (current-repl ed)))
     (unless repl (vi-error "Not connected"))
     (swank-close (repl-connection repl))
     (repl-output ed repl (format nil "; Disconnected~%"))))
 
-(defex "swank" (:range :none) (ed inv)
+(defex "swank" (:args "[port]" :range :none) (ed inv)
+  "Start a Swank server in the editor, on port 4005 or the port given.
+Emacs with SLIME, another lvi, or this one with :repl can then connect to the
+running editor."
   (let* ((args (trim-blanks (exinv-args inv)))
          (port (if (string= args "") 4005 (or (parse-integer args :junk-allowed t) (vi-error "Bad port")))))
     (set-message ed "Swank server listening on port ~D" (start-swank-server port))))
 
 (defex "eval" () (ed inv)
+  "Evaluate the top-level form at the cursor, or the lines of a range, in the connected Lisp."
   (multiple-value-bind (l1 l2)
       (if (zerop (exinv-naddr inv)) (toplevel-form-region ed) (values (exinv-line1 inv) (exinv-line2 inv)))
     (eval-string-remote ed (lines-text (editor-buffer ed) l1 l2))))
 
-(defex "load" (:range :none) (ed inv)
+(defex "load" (:args "[file]" :range :none) (ed inv)
+  "Load the buffer's file, or a file named, in the connected Lisp."
   (let* ((conn (require-connection ed))
          (b (editor-buffer ed))
          (name (or (file-arg ed (exinv-args inv))
@@ -587,28 +597,8 @@ stdin through :read-string), else :simple (eval-and-grab-output).")
                      (set-message ed "Loaded ~A" path)
                      (set-error-message ed (format nil "Load aborted: ~A" (second result))))))))
 
-(defex "compile" (:range :none) (ed inv)
-  (let* ((conn (require-connection ed))
-         (b (editor-buffer ed))
-         (path (namestring (merge-pathnames (or (buffer-pathname b) (vi-error "No file name"))))))
-    (when (buffer-modified-p b) (vi-error "No write since last change"))
-    (swank-rex conn (format nil "(swank:compile-file-for-emacs ~A t)" (lisp-string path))
-               (lambda (result)
-                 (if (eq (first result) :ok)
-                     (let* ((r (second result))
-                            (r (if (eq (first r) :compilation-result) (rest r) r))
-                            (notes (first r))
-                            (ok (second r)))
-                       (if notes
-                           (show-lines ed (cons (format nil "Compiled ~A: ~:[failed~;ok~], ~D note~:P"
-                                                        (file-namestring path) ok (length notes))
-                                                (loop for n in notes
-                                                      collect (format nil "  ~A: ~A" (getf n :severity)
-                                                                      (substitute #\Space #\Newline (getf n :message))))))
-                           (set-message ed "Compiled ~A: ~:[failed~;ok~]" (file-namestring path) ok)))
-                     (set-error-message ed (format nil "Compile aborted: ~A" (second result))))))))
-
-(defex "describe" (:abbrev "desc" :range :none) (ed inv)
+(defex "describe" (:abbrev "desc" :args "symbol" :range :none) (ed inv)
+  "Describe a symbol in the connected Lisp (K)."
   (describe-remote ed (trim-blanks (exinv-args inv))))
 
 (defun describe-remote (ed name)
@@ -620,6 +610,7 @@ stdin through :read-string), else :simple (eval-and-grab-output).")
                      (set-error-message ed (format nil "Describe aborted: ~A" (second result))))))))
 
 (defex "interrupt" (:range :none) (ed inv)
+  "Interrupt the evaluation that is running in the connected Lisp."
   (let ((conn (require-connection ed)))
     (send-packet conn (if (eq (conn-mode conn) :listener)
                           "(:emacs-interrupt :repl-thread)"
@@ -636,6 +627,7 @@ stdin through :read-string), else :simple (eval-and-grab-output).")
           (subseq s start end))))))
 
 (defcommand keyword-lookup ("K") (:undo nil) (ed cmd)
+  "Describe the symbol under the cursor in the connected Lisp; without one, run man on the word."
   (let ((word (or (symbol-under-cursor ed) (vi-error "No identifier under cursor"))))
     (if (and (current-repl ed) (not (conn-closed (repl-connection (current-repl ed)))))
         (describe-remote ed word)

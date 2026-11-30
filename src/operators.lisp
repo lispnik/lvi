@@ -28,12 +28,18 @@
                   (region-linewise-p region) :kind kind :block (region-block-p region)))
 
 (defoperator delete ("d") (ed region register)
+  "Delete the text a motion or text object covers, into a register.
+dd deletes lines. Without a named register a line or more goes to \"1, pushing
+\"1-\"8 down, and less than a line to \"-."
   (let ((n (1+ (- (region-end-line region) (region-start-line region)))))
     (yank-region ed region register :delete)
     (delete-region ed region)
     (when (region-linewise-p region) (report-lines ed n "fewer"))))
 
 (defoperator change ("c") (ed region register)
+  "Delete the text a motion or text object covers and insert in its place.
+cc changes whole lines, keeping the indentation with 'autoindent'. cw changes
+to the end of the word, like ce."
   (when (region-block-p region)
     (return-from change (change-block ed region register)))
   (let ((b (editor-buffer ed)))
@@ -51,6 +57,8 @@
     (run-insert ed)))
 
 (defoperator yank ("y") (ed region register)
+  "Copy the text a motion or text object covers into a register; yy copies lines.
+Without a named register it goes to \"0."
   (let ((b (editor-buffer ed)))
     (yank-region ed region register :yank)
     (cond
@@ -81,9 +89,11 @@
     (report-lines ed (1+ (- l2 l1)) (if (plusp amount) ">ed 1 time" "<ed 1 time"))))
 
 (defoperator shift-right (">") (ed region register)
+  "Shift lines right by 'shiftwidth'; >> shifts the line, 3>> three lines."
   (shift-lines ed (region-start-line region) (region-end-line region) 1))
 
 (defoperator shift-left ("<") (ed region register)
+  "Shift lines left by 'shiftwidth'; << shifts the line."
   (shift-lines ed (region-start-line region) (region-end-line region) -1))
 
 (defun transform-region (ed region fn)
@@ -104,15 +114,20 @@
         (t ch)))
 
 (defoperator toggle-case ("g~") (ed region register)
+  "Change upper case to lower and lower to upper; g~~ does the line."
   (transform-region ed region #'toggle-case))
 
 (defoperator downcase ("gu") (ed region register)
+  "Make the text lower case; guu does the line."
   (transform-region ed region #'char-downcase))
 
 (defoperator upcase ("gU") (ed region register)
+  "Make the text upper case; gUU does the line."
   (transform-region ed region #'char-upcase))
 
 (defoperator filter ("!") (ed region register)
+  "Replace lines with what a shell command makes of them: !}sort sorts the paragraph.
+The command is read on the command line; !! filters the current line."
   (let* ((l1 (region-start-line region))
          (l2 (region-end-line region))
          (range (if (= l1 l2) "." (format nil ".,.+~D" (- l2 l1))))

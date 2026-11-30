@@ -145,6 +145,27 @@
   (or (< (terminal-pos term) (terminal-end term))
       (terminal-fill term timeout)))
 
+(defun terminal-interrupt-p (term)
+  "True if ^C has been typed. Reads what is waiting without blocking and keeps
+it for the next key read, unless ^C is in it: then it is all thrown away."
+  (let ((buf (terminal-buf term))
+        (fd (terminal-in-fd term)))
+    (when (plusp (terminal-pos term))
+      (replace buf buf :start2 (terminal-pos term) :end2 (terminal-end term))
+      (decf (terminal-end term) (terminal-pos term))
+      (setf (terminal-pos term) 0))
+    (loop while (and (< (terminal-end term) (length buf))
+                     (sb-sys:wait-until-fd-usable fd :input 0))
+          do (let ((n (sb-sys:with-pinned-objects (buf)
+                        (sb-unix:unix-read fd (sb-sys:sap+ (sb-sys:vector-sap buf) (terminal-end term))
+                                           (- (length buf) (terminal-end term))))))
+               (if (and n (plusp n))
+                   (incf (terminal-end term) n)
+                   (return))))
+    (when (find 3 buf :end (terminal-end term))
+      (setf (terminal-end term) 0)
+      t)))
+
 (defun read-csi (term)
   "Decode the rest of ESC [ ... Returns a key or NIL for an unknown sequence."
   (let ((params (make-string-output-stream)) final)

@@ -49,8 +49,9 @@ alters them."
     (unless key (ex-error "Usage: ~A HEXBYTES, over a selection (v); the bytes repeat as a key" usage))
     (chars-to-bytes key)))
 
-(defmacro define-key-operation (name function)
-  `(defex ,name (:range :none) (ed inv)
+(defmacro define-key-operation (name function doc)
+  `(defex ,name (:args "hexbytes" :range :none) (ed inv)
+     ,doc
      (let ((key (key-argument inv ,name)))
        (transform-selection
         ed (format nil "~A ~{~(~2,'0x~)~^ ~}" ,name (coerce key 'list))
@@ -59,11 +60,15 @@ alters them."
             (setf (aref octets i)
                   (,function (aref octets i) (aref key (mod (+ at i) (length key)))))))))))
 
-(define-key-operation "xor" logxor)
-(define-key-operation "and" logand)
-(define-key-operation "or" logior)
+(define-key-operation "xor" logxor
+  "Hex view: exclusive-or the selection with a key of bytes, repeated: :xor 5a.")
+(define-key-operation "and" logand
+  "Hex view: and the selection with a key of bytes, repeated.")
+(define-key-operation "or" logior
+  "Hex view: or the selection with a key of bytes, repeated.")
 
 (defex "not" (:range :none) (ed inv)
+  "Hex view: invert every bit of the selection."
   (transform-selection ed "inverted"
                        (lambda (octets at)
                          (declare (ignore at))
@@ -97,18 +102,24 @@ alters them."
                   (replace octets new :start1 i))))
      :unit size)))
 
-(defex "add" (:range :none) (ed inv)
+(defex "add" (:args "[type] n" :range :none) (ed inv)
+  "Hex view: add a number to each byte of the selection: :add 1.
+With an integer type the selection is read as numbers of that type: :add u16 -3."
   (multiple-value-bind (type big n) (element-arguments inv "add")
     (map-elements ed (format nil "~@D to each ~A" n (vtype-name type)) type big
                   (lambda (v) (+ v n)))))
 
-(defex "shl" (:range :none) (ed inv)
+(defex "shl" (:args "[type] n" :range :none) (ed inv)
+  "Hex view: shift each byte of the selection left by a number of bits.
+With an integer type the selection is read as numbers of that type: :shl u32 2."
   (multiple-value-bind (type big n) (element-arguments inv "shl")
     (when (minusp n) (ex-error "Shift by a number that is not negative"))
     (map-elements ed (format nil "each ~A shifted left ~D" (vtype-name type) n) type big
                   (lambda (v) (ash v n)))))
 
-(defex "shr" (:range :none) (ed inv)
+(defex "shr" (:args "[type] n" :range :none) (ed inv)
+  "Hex view: shift each byte of the selection right by a number of bits.
+With an integer type the selection is read as numbers of that type: :shr i32 1."
   (multiple-value-bind (type big n) (element-arguments inv "shr")
     (when (minusp n) (ex-error "Shift by a number that is not negative"))
     (let ((bits (* 8 (vtype-size type))) (signed (eq (vtype-kind type) :signed)))
@@ -119,7 +130,8 @@ alters them."
 
 ;;; Byte order
 
-(defex "swap" (:range :none) (ed inv)
+(defex "swap" (:args "[n]" :range :none) (ed inv)
+  "Hex view: reverse the order of the bytes in each group of n (2) in the selection."
   (let* ((arg (trim-blanks (exinv-args inv)))
          (n (cond ((string= arg "") 2)
                   ((every #'digit-char-p arg) (parse-integer arg))
@@ -134,6 +146,7 @@ alters them."
                          :unit n)))
 
 (defex "reverse" (:range :none) (ed inv)
+  "Hex view: reverse the order of the selected bytes."
   (replace-selection ed "reversed" #'reverse))
 
 ;;; Text encodings of bytes
@@ -169,7 +182,8 @@ are skipped; the URL-safe alphabet is taken too."
           ((string= arg "hex") :hex)
           (t (ex-error "Usage: ~A base64 | hex, over a selection (v)" usage)))))
 
-(defex "encode" (:range :none) (ed inv)
+(defex "encode" (:args "base64 | hex" :range :none) (ed inv)
+  "Hex view: replace the selection with its base64 or hex text; its length changes."
   (let ((kind (encoding-argument inv "encode")))
     (replace-selection ed (format nil "encoded as ~(~A~)" kind)
                        (lambda (octets)
@@ -178,7 +192,8 @@ are skipped; the URL-safe alphabet is taken too."
                               (base64-encode octets)
                               (format nil "~{~(~2,'0x~)~}" (coerce octets 'list))))))))
 
-(defex "decode" (:range :none) (ed inv)
+(defex "decode" (:args "base64 | hex" :range :none) (ed inv)
+  "Hex view: replace selected base64 or hex text with the bytes it stands for."
   (let ((kind (encoding-argument inv "decode")))
     (replace-selection ed (format nil "decoded from ~(~A~)" kind)
                        (lambda (octets)
@@ -212,6 +227,9 @@ are skipped; the URL-safe alphabet is taken too."
   (format nil "~(~2,'0x~)~:[~; '~C'~]" byte (<= 33 byte 126) (code-char byte)))
 
 (defex "entropy" (:range :none) (ed inv)
+  "Hex view: show how many bits of information a byte carries, and the commonest bytes.
+Of the selection, or of the whole buffer. Near 8 bits is compressed or
+encrypted data."
   (multiple-value-bind (counts total selected) (count-byte-values ed)
     (when (zerop total) (ex-error "No bytes"))
     (let* ((entropy (byte-entropy counts total))
@@ -238,6 +256,7 @@ are skipped; the URL-safe alphabet is taken too."
                                            (/ (* 100.0 (aref counts byte)) total)))))))))
 
 (defex "histogram" (:abbrev "histo" :range :none) (ed inv)
+  "Hex view: list every byte value by how often it occurs; Enter goes to its first occurrence."
   (multiple-value-bind (counts total selected s e) (count-byte-values ed)
     (when (zerop total) (ex-error "No bytes"))
     (let* ((b (editor-buffer ed))

@@ -10,7 +10,7 @@
 SBCL ?= sbcl
 PREFIX ?= $(HOME)/.local
 
-SOURCES := lvi.asd $(wildcard src/*.lisp)
+SOURCES := lvi.asd $(wildcard src/*.lisp) $(wildcard src/hex/*.lisp)
 
 .PHONY: all test install clean deps
 

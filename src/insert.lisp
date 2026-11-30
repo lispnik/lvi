@@ -8,6 +8,9 @@
 
 (in-package #:lvi)
 
+(defvar *completion* nil
+  "The completion being cycled through in insert mode, if any (see slime.lisp).")
+
 (defun insert-at-cursor (ed text)
   (let* ((b (editor-buffer ed))
          (off (cursor-offset ed)))
@@ -77,13 +80,29 @@
                 (multiple-value-bind (l col) (offset-pos (editor-buffer ed) (+ ls i (length expansion)))
                   (setf (cursor-line ed) l (cursor-col ed) col))))))))))
 
+(defun insert-typed-char (ed state k)
+  "K is a key that insert mode has no command for: text."
+  (let ((b (editor-buffer ed)))
+    (cond ((and (ins-replace state) (< (cursor-col ed) (line-length b (cursor-line ed))))
+           (let ((off (cursor-offset ed)))
+             (push (buffer-char b off) (ins-replaced state))
+             (buffer-replace b off (1+ off) (string k))
+             (incf (cursor-col ed))))
+          (t
+           (when (ins-replace state) (push :inserted (ins-replaced state)))
+           (insert-at-cursor ed (string k))
+           (when (eql k #\Space) (maybe-show-arglist ed))))))
+
 (defun insert-loop (ed replace)
   "Read keys until ESC, applying them. Returns the keys typed, without the ESC."
-  (let ((keys '()) (replaced '()) (b (editor-buffer ed)))
+  (let* ((keys '())
+         (*completion* nil)
+         (state (make-insert-state :replace replace)))
     (flet ((getk ()
              (let ((k (read-mapped-key ed (editor-insert-maps ed))))
                (push k keys)
                k)))
+      (setf (ins-read-key state) #'getk)
       (loop
         (let ((k (getk)))
           (when (abbrev-trigger-p k)
@@ -91,80 +110,144 @@
           (when (eql k +esc+)
             (pop keys)
             (return (nreverse keys)))
+          ;; Any other key ends the round of completions.
+          (unless (completion-key-p ed k) (setf *completion* nil))
           (handler-case
-              (cond
-                ((key-enter-p k)
-                 (if (repl-buffer-p ed) (repl-enter ed) (insert-newline ed))
-                 (setf replaced '()))
-                ((and (repl-buffer-p ed) (current-repl ed) (member k (list (ctrl #\p) (ctrl #\n))))
-                 (repl-history-step ed (if (eql k (ctrl #\p)) 1 -1)))
-                ((key-backspace-p k)
-                 (cond ((and replace replaced)
-                        (let ((orig (pop replaced)))
-                          (delete-before-cursor ed 1)
-                          (when (characterp orig)
-                            (insert-at-cursor ed (string orig))
-                            (decf (cursor-col ed)))))
-                       (replace (when (> (cursor-col ed) 0) (decf (cursor-col ed))))
-                       ((or (> (cursor-col ed) 0) (> (cursor-line ed) 0))
-                        (delete-before-cursor ed 1))
-                       (t (ring-bell ed))))
-                ((eql k (ctrl #\w))
-                 (let* ((s (current-line-text ed)) (c (cursor-col ed)) (i c))
-                   (if (zerop c)
-                       (when (> (cursor-line ed) 0) (delete-before-cursor ed 1))
-                       (progn
-                         (loop while (and (> i 0) (blankp (char s (1- i)))) do (decf i))
-                         (when (> i 0)
-                           (let ((cls (char-class (char s (1- i)) nil)))
-                             (loop while (and (> i 0) (= (char-class (char s (1- i)) nil) cls)) do (decf i))))
-                         (delete-before-cursor ed (- c i))))))
-                ((eql k (ctrl #\u))
-                 (let* ((s (current-line-text ed))
-                        (lead (leading-blank-count s))
-                        (c (cursor-col ed)))
-                   (delete-before-cursor ed (if (> c lead) (- c lead) c))))
-                ((eql k (ctrl #\v))
-                 (let ((lit (getk)))
-                   (when (characterp lit) (insert-at-cursor ed (string lit)))))
-                ((eql k (ctrl #\r))
-                 (let* ((name (getk))
-                        (r (and (characterp name) (valid-register-p name) (register-get ed name))))
-                   (if r
-                       (insert-at-cursor ed (if (reg-linewise r)
-                                                (concatenate 'string (reg-text r) (string #\Newline))
-                                                (reg-text r)))
-                       (ring-bell ed))))
-                ((eql k (ctrl #\t)) (shift-current-line ed 1))
-                ((eql k (ctrl #\d)) (shift-current-line ed -1))
-                ((eql k +tab+)
-                 (insert-at-cursor ed (if (option :expandtab)
-                                          (let ((ts (option :tabstop))
-                                                (v (vcol-of (current-line-text ed) (cursor-col ed))))
-                                            (make-string (- ts (mod v ts)) :initial-element #\Space))
-                                          (string #\Tab))))
-                ((eq k :delete)
-                 (let ((off (cursor-offset ed)))
-                   (when (< off (buffer-length b))
-                     (buffer-replace b off (1+ off) ""))))
-                ((eq k :left) (when (> (cursor-col ed) 0) (decf (cursor-col ed))))
-                ((eq k :right) (when (< (cursor-col ed) (line-length b (cursor-line ed))) (incf (cursor-col ed))))
-                ((eq k :up) (when (> (cursor-line ed) 0) (decf (cursor-line ed)) (clamp-cursor ed)))
-                ((eq k :down) (when (< (cursor-line ed) (last-line b)) (incf (cursor-line ed)) (clamp-cursor ed)))
-                ((eq k :home) (setf (cursor-col ed) 0))
-                ((eq k :end) (setf (cursor-col ed) (line-length b (cursor-line ed))))
-                ((keywordp k))
-                ((and replace (< (cursor-col ed) (line-length b (cursor-line ed))))
-                 (let ((off (cursor-offset ed)))
-                   (push (buffer-char b off) replaced)
-                   (buffer-replace b off (1+ off) (string k))
-                   (incf (cursor-col ed))))
-                (t
-                 (when replace (push :inserted replaced))
-                 (insert-at-cursor ed (string k))))
+              (let ((command (keymap-lookup *insert-map* (list k))))
+                (cond (command (funcall (insert-command-fn command) ed state))
+                      ((keywordp k))
+                      (t (insert-typed-char ed state k))))
             (vi-error (e)
               (ring-bell ed)
               (when (vi-error-message e) (set-error-message ed (vi-error-message e))))))))))
+
+;;; The keys of insert mode
+
+(definsert insert-escape ("<Esc>") (ed state)
+  "Leave insert mode.
+What was typed can be repeated with . and is in the \". register."
+  nil)
+
+(definsert insert-enter ("<CR>" "<NL>") (ed state)
+  "Begin a new line, with the indentation of this one if 'autoindent' is set.
+In the REPL buffer, send the input to the Lisp once its brackets balance."
+  (if (repl-buffer-p ed) (repl-enter ed) (insert-newline ed))
+  (setf (ins-replaced state) '()))
+
+(definsert insert-backspace ("<BS>" (list +del+)) (ed state)
+  "Delete the character before the cursor; at the start of a line, join it to the one above.
+In replace mode, put back the character that was typed over."
+  (let ((replaced (ins-replaced state)))
+    (cond ((and (ins-replace state) replaced)
+           (let ((orig (pop (ins-replaced state))))
+             (delete-before-cursor ed 1)
+             (when (characterp orig)
+               (insert-at-cursor ed (string orig))
+               (decf (cursor-col ed)))))
+          ((ins-replace state) (when (> (cursor-col ed) 0) (decf (cursor-col ed))))
+          ((or (> (cursor-col ed) 0) (> (cursor-line ed) 0))
+           (delete-before-cursor ed 1))
+          (t (ring-bell ed)))))
+
+(definsert insert-delete-word ("<C-w>") (ed state)
+  "Delete the word before the cursor."
+  (let* ((s (current-line-text ed)) (c (cursor-col ed)) (i c))
+    (if (zerop c)
+        (when (> (cursor-line ed) 0) (delete-before-cursor ed 1))
+        (progn
+          (loop while (and (> i 0) (blankp (char s (1- i)))) do (decf i))
+          (when (> i 0)
+            (let ((cls (char-class (char s (1- i)) nil)))
+              (loop while (and (> i 0) (= (char-class (char s (1- i)) nil) cls)) do (decf i))))
+          (delete-before-cursor ed (- c i))))))
+
+(definsert insert-delete-line ("<C-u>") (ed state)
+  "Delete from the cursor back to the indentation of the line; from there, back to its start."
+  (let* ((s (current-line-text ed))
+         (lead (leading-blank-count s))
+         (c (cursor-col ed)))
+    (delete-before-cursor ed (if (> c lead) (- c lead) c))))
+
+(definsert insert-literal ("<C-v>") (ed state)
+  "Insert the key typed next as it is, even if it is a key of insert mode."
+  (let ((lit (funcall (ins-read-key state))))
+    (when (characterp lit) (insert-at-cursor ed (string lit)))))
+
+(definsert insert-register ("<C-r>") (ed state)
+  "Insert the text of the register named by the key typed next."
+  (let* ((name (funcall (ins-read-key state)))
+         (r (and (characterp name) (valid-register-p name) (register-get ed name))))
+    (if r
+        (insert-at-cursor ed (if (reg-linewise r)
+                                 (concatenate 'string (reg-text r) (string #\Newline))
+                                 (reg-text r)))
+        (ring-bell ed))))
+
+(definsert insert-shift-right ("<C-t>") (ed state)
+  "Shift the line right by 'shiftwidth'; the cursor stays on its text."
+  (shift-current-line ed 1))
+
+(definsert insert-shift-left ("<C-d>") (ed state)
+  "Shift the line left by 'shiftwidth'; the cursor stays on its text."
+  (shift-current-line ed -1))
+
+(definsert insert-tab ("<Tab>") (ed state)
+  "Insert a tab, or with 'expandtab' the spaces to the next tab stop.
+In the REPL buffer, after part of a symbol, complete it as ^N does elsewhere."
+  (if (completion-key-p ed +tab+)
+      (complete-step ed 1)
+      (insert-at-cursor ed (if (option :expandtab)
+                               (let ((ts (option :tabstop))
+                                     (v (vcol-of (current-line-text ed) (cursor-col ed))))
+                                 (make-string (- ts (mod v ts)) :initial-element #\Space))
+                               (string #\Tab)))))
+
+(definsert insert-complete-next ("<C-n>") (ed state)
+  "Complete the word before the cursor; again goes on to the next completion.
+In a Lisp buffer with a connection the completions are the symbols the Lisp
+knows; otherwise the words of the buffer, nearest first. After the last comes
+what was typed. In the REPL buffer this is the next line of its history."
+  (if (and (repl-buffer-p ed) (current-repl ed))
+      (repl-history-step ed -1)
+      (complete-step ed 1)))
+
+(definsert insert-complete-previous ("<C-p>") (ed state)
+  "Complete the word before the cursor, starting from the last completion.
+In the REPL buffer this is the previous line of its history."
+  (if (and (repl-buffer-p ed) (current-repl ed))
+      (repl-history-step ed 1)
+      (complete-step ed -1)))
+
+(definsert insert-delete-char ("<Del>") (ed state)
+  "Delete the character under the cursor."
+  (let ((b (editor-buffer ed))
+        (off (cursor-offset ed)))
+    (when (< off (buffer-length b))
+      (buffer-replace b off (1+ off) ""))))
+
+(definsert insert-left ("<Left>") (ed state)
+  "Left one character."
+  (when (> (cursor-col ed) 0) (decf (cursor-col ed))))
+
+(definsert insert-right ("<Right>") (ed state)
+  "Right one character."
+  (when (< (cursor-col ed) (line-length (editor-buffer ed) (cursor-line ed))) (incf (cursor-col ed))))
+
+(definsert insert-up ("<Up>") (ed state)
+  "Up one line."
+  (when (> (cursor-line ed) 0) (decf (cursor-line ed)) (clamp-cursor ed)))
+
+(definsert insert-down ("<Down>") (ed state)
+  "Down one line."
+  (when (< (cursor-line ed) (last-line (editor-buffer ed))) (incf (cursor-line ed)) (clamp-cursor ed)))
+
+(definsert insert-home ("<Home>") (ed state)
+  "To the start of the line."
+  (setf (cursor-col ed) 0))
+
+(definsert insert-end ("<End>") (ed state)
+  "To the end of the line."
+  (setf (cursor-col ed) (line-length (editor-buffer ed) (cursor-line ed))))
 
 (defun run-insert (ed &key count before-repeat replace)
   "Enter insert (or replace) mode at the cursor. COUNT repeats the typed text;

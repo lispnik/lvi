@@ -54,6 +54,7 @@
 (defun read-source-octets (source start bytes)
   (let ((stream (file-source-stream source))
         (out (make-array bytes :element-type '(unsigned-byte 8))))
+    (check-interrupt)
     ;; What was just appended to a scratch file must be on disk to be read.
     (let ((writer (or (file-source-out source)
                       (and (file-source-twin-of source)
@@ -123,6 +124,8 @@
       *hot-text*
       (let ((s (or (gethash leaf *leaf-cache*)
                    (progn
+                     ;; Every pass over a large file comes through here.
+                     (check-interrupt)
                      (when (>= (hash-table-count *leaf-cache*) *leaf-cache-max*)
                        (clrhash *leaf-cache*))
                      (setf (gethash leaf *leaf-cache*)
@@ -192,6 +195,7 @@ had NULs, and its last byte. With no COPY-PATH the file is only described."
       (let ((out (and copy-path (open-private-output copy-path))))
        (unwind-protect
         (loop
+          (check-interrupt)
           ;; Move what is left to the front and fill the rest of the block.
           (unless eof
             (loop for i from pos below fill
@@ -261,6 +265,7 @@ bytes chars newlines crlfs) in which each byte is one character."
     (with-open-file (in path :element-type '(unsigned-byte 8))
       (with-private-output (out copy-path)
         (loop
+          (check-interrupt)
           (let ((n (read-sequence buf in)))
             (when (zerop n) (return))
             (write-sequence buf out :end n)
@@ -408,6 +413,9 @@ to their replacements, so ropes that share structure still do afterwards."
 
 (defun spill-buffer (b)
   "Move B's in-memory text, and that of its undo history, to its scratch file."
+  (without-interruption (spill-buffer-1 b)))
+
+(defun spill-buffer-1 (b)
   (let* ((source (buffer-scratch b))
          (memo (make-hash-table :test 'eq)))
     (labels ((rewrite (r) (and r (spill-rope r source memo)))
@@ -431,6 +439,8 @@ to their replacements, so ropes that share structure still do afterwards."
               (buffer-seen-root b) seen-root
               (buffer-undo-list b) undo
               (buffer-redo-list b) redo
+              ;; The undo tree is made again from the lists when it is next wanted.
+              (buffer-undo-nodes b) '()
               ;; These remember ropes that are no longer the buffer's.
               (buffer-syntax-cache b) nil
               (slot-value b 'cache-root) nil)))))

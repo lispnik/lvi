@@ -41,14 +41,17 @@ Normal mode
   `/ ? n N * #` (with `/pat/e+1`-style offsets), `' `` ` and `''`.
 - Operators: `d c y < > ! = gq g~ gu gU`, with counts on both sides (`2d3w`), doubled forms (`dd`, `>>`, `guu`).
 - Text objects: `iw aw iW aW i( a( ib i[ i{ iB i< i" i' i` ip ap ie ae iF aF` and their `a` forms.
-- Commands: `i a I A o O R x X D C s S Y p P r J gJ ~ u U ^R . m q @ @@ @: & K ZZ ZQ`,
+- Commands: `i a I A o O R x X D C s S Y p P r J gJ ~ u U ^R g- g+ . m q @ @@ @: & K g? ZZ ZQ`,
   `^A ^X ^G ^L ^E ^Y ^D ^U ^F ^B zt zz zb ^^ ^Z ^] ^T`, the `^W` window keys, registers `"a`–`"z` (`"A` appends),
   `"0`–`"9`, `"-`, `"_`, `".`, `":`, `"/`, `"%`, `"+` (OSC 52 clipboard).
 - vi's operator rules: `cw` acts as `ce`, `dw` stops at end of line, exclusive motions
   ending in column 0 become inclusive or linewise, a failing motion cancels the operator.
 
 Insert/replace mode: `^H ^W ^U ^V ^R{reg} ^T ^D`, arrows, autoindent, abbreviations,
-counts (`3ihey<Esc>`), dot-repeat.
+counts (`3ihey<Esc>`), dot-repeat. `^N` and `^P` complete the word before the cursor from
+the words of the buffer, nearest first (in a Lisp buffer with a connection, from the Lisp:
+see "REPL"); pressed again they go on to the next and the previous completion, and round to
+what was typed.
 
 Visual mode: `v`, `V`, `^V`; motions, text objects, `o O`, and `d x y c s r J < > = gq ~ u U p : !`.
 Blockwise mode works by screen column (tabs and wide characters included) and adds
@@ -64,23 +67,45 @@ and hanging indents.
 Ex: addresses `N . $ 'x /re/ ?re? \/ +N -N` with `,` `;` `%`; commands
 `w wq x q qa e r f n prev rew args cd pwd d y pu m co t j > < k mark u redo p nu # l =`,
 `s & ~ g v normal set map noremap imap inoremap nnoremap unmap ab una ! sh so noh registers
-marks suspend version lisp execute autocmd recover preserve tag pop tnext tprevious tselect
-xref ls buffer bnext bprevious bdelete sbuffer split vsplit new vnew close only`, plus the Lisp commands under "REPL". `:s` supports `& \0-\9 \u \l \U \L \E \r ~` and flags `g c i I n e &`
+marks suspend version lisp execute autocmd recover discard preserve tag pop tnext tprevious
+tselect xref grep make cnext cprevious cfirst clast cc clist copen ls buffer bnext bprevious bdelete sbuffer split vsplit new vnew close only
+earlier later undolist undodiff follow filter sgrep sreplace saveimage colorscheme highlight key`, plus the Lisp commands under "REPL". `:s` supports `& \0-\9 \u \l \U \L \E \r ~` and flags `g c i I n e &`
 with a count; `:g` uses two passes with line marks, so `:g/x/m0` and `:g/x/d` are correct,
 and undoes in one step.
 
 Options: `tabstop shiftwidth autoindent expandtab ignorecase smartcase wrapscan magic
 number list wrap showmode ruler scrolloff hlsearch fixeol report undolevels timeoutlen
 shell readonly textwidth lisp lispwords equalprg swapfile laststatus statusline syntax
-showmatch hidden cedit hexcols hexgroup hexpara hexdecimal hexinspect bigendian` (with vi abbreviations, `no`, `inv`, `!`, `?`, `&`, `+=`, `-=`).
+showmatch hidden cedit undofile grepprg makeprg inccommand incsearch arglist termcolors hexcols hexgroup
+hexpara hexdecimal hexinspect bigendian` (with vi abbreviations, `no`, `inv`, `!`, `?`, `&`, `+=`, `-=`).
 
-Help: `:help` opens a buffer listing every ex command, normal- and visual-mode key, text
-object, register, option (with its current value) and autocmd event. It is generated from
-the running editor's tables, so commands, keys and options defined in `init.lisp` appear
-too. `:help topic` jumps to an ex command (`:help :s`), a key (`:help dd`, `:help ^]`,
-`:help v_o` for visual mode), an option (`:help tabstop`) or a section (`:help options`);
-`^^` returns to the file. `(lvi::ex-doc "name" "args" "description")` describes your own ex
-command.
+Preview: with `inccommand` (on by default), while `:s`, `:g` or `:v` is being typed the
+window marks the matches of the pattern in the lines of the range, and once `:s` has a
+replacement it shows those lines as they will be, the new text in red. With `incsearch`
+(on by default) `/` and `?` mark their matches and the window goes to the one the search
+will find. If no line the command changes is in the window, the window goes to the first.
+Nothing changes until Enter; `<Esc>` leaves the window where it was. A command line that a
+macro or mapping types is not previewed, nor is one in a file too large to hold in memory.
+
+Help: the editor documents itself. Whatever adds something you can do must say what it
+does: every key in every mode, every ex command, option and hook carries a documentation
+string in its definition, and a definition without one is refused (see "Extending").
+`:help` and `g?` show that text and nothing written by hand, so it cannot go out of date
+and what `init.lisp` adds is described like the rest.
+
+`:help` opens a buffer listing every ex command, every key of normal, visual and insert
+mode, the command line and the hex view, every text object, register, option (with its
+current value), autocmd event and hook in effect. Each entry is the first line of its
+documentation, with any further lines under it. `:help topic` jumps to an ex command
+(`:help :s`), a key (`:help dd`, `:help ^]`), an option (`:help tabstop`) or a section
+(`:help options`). Keys of other modes take a prefix: `:help v_o` (visual), `:help i_^N`
+(insert), `:help c_^W` (command line), `:help hex_ge` (hex view). `^^` returns to the file.
+
+`g?` (or `:key`) then a key says on the message line what the key is bound to, without
+doing it: a command, motion, operator, hex view command or one of your mappings. It reads
+keys as normal mode would (`g?dd` stops at `d`, `g?>)` reads both). `:key <C-w>j` describes
+keys written out, and with a prefix the keys of another mode: `:key i_<C-n>`, `:key c_<C-w>`,
+`:key v_o`, `:key o_iw` (a text object), `:key hex_ge`. `<Esc>` cancels.
 
 Syntax highlighting: Lisp files (`lisp` set, see `=` above) are highlighted when `syntax` is
 set (the default; `:set nosyntax` turns it off): comments including nested `#| |#`, strings
@@ -89,9 +114,39 @@ and character literals, `:keywords`, `&lambda-list` words, the operators in `lis
 It is lexical and needs no connection. Lines over 10,000 characters and buffers over 8
 million characters are left plain. `showmatch` (default on) highlights the bracket matching
 the one at the cursor, or the one just typed in insert mode. In the REPL buffer the input
-after the prompt is highlighted. The colours are the
-SGR strings in `lvi::*attr-sgr*`, indexes 7–12 (comment, string, keyword, special form,
-defined name, matching bracket), which `init.lisp` can change.
+after the prompt is highlighted.
+
+Colours: `:colorscheme name` draws the screen with a theme, and `:colorscheme` alone says
+which is in use and lists them:
+
+| Theme | |
+|---|---|
+| `default` | the terminal's own foreground, background and sixteen colours; what lvi looks like with no theme |
+| `dark`, `light` | soft colours on a dark grey or an off-white background |
+| `mono` | no colour: bold, italic, underline and reverse video only |
+| `high-contrast` | bright colours on black, each kind of text far from the others |
+| `solarized-dark`, `solarized-light` | the Solarized palette |
+| `gruvbox-dark`, `gruvbox-light` | the Gruvbox palette |
+
+To start with one, put `colorscheme dark` in `~/.exrc`. A theme says how each *face* is
+drawn. The faces are the kinds of text there are: `normal selection search error filler
+line-number status inactive-status comment string keyword special-form definition match
+changed prompt`. `:highlight` lists them as they are drawn now, and changes one on top of
+the theme until the next `:colorscheme`:
+
+```
+:highlight comment fg=#808080 italic
+:highlight search bg=bright-yellow fg=black bold
+:highlight comment NONE
+```
+
+A colour is one of the sixteen ANSI names (`red`, `bright-blue`), a number from 0 to 255
+of the 256-colour palette, or `#rrggbb`. Themes are drawn with what the terminal has:
+24-bit colour if `$COLORTERM` says `truecolor`, 256 colours if `$TERM` ends in `256color`,
+otherwise the nearest of the sixteen. `:set termcolors=256` (or 16, or 16777216) overrides
+that, and 0 asks the terminal again. A theme that colours the window paints every cell, so
+it does not depend on how the terminal clears the screen. `:help themes` and `:help faces`
+describe each theme and face.
 
 Lisp structure: with `lisp` set, the editor tells code from strings, character literals and
 comments (whether or not `syntax` is on), and:
@@ -107,6 +162,45 @@ comments (whether or not `syntax` is on), and:
 - `%`, `showmatch` and the bracket objects `i(` `a(` `i[` `i{` ignore brackets in strings,
   character literals and comments.
 Without `lisp`, `( ) { }` are vi's sentence and paragraph motions.
+
+Changing structure: with `lisp` set, these move brackets and elements so that the brackets
+stay balanced. "The list" is the one the cursor is in, or whose bracket it is on. All take
+a count and repeat with `.`.
+
+| Keys | | Before | After |
+|---|---|---|---|
+| `>)` | slurp: the list takes in the element after it | `(a b) c` | `(a b c)` |
+| `<)` | barf: its last element moves out | `(a b c)` | `(a b) c` |
+| `<(` | slurp backward | `a (b c)` | `(a b c)` |
+| `>(` | barf backward | `(a b c)` | `a (b c)` |
+| `>e` `<e` | move the element at the cursor right or left | `(a b c)` on `a` | `(b a c)` |
+| `gr` | raise: the element replaces the list | `(a (b c))` on `c` | `(a c)` |
+| `gs` | splice: the list's brackets go | `(a (b c))` | `(a b c)` |
+| `gw` | wrap the element in parentheses | `a b` on `a` | `(a) b` |
+
+The first six are spelled like an operator and a motion; without `lisp` they are that
+operator and motion, and `>` and `<` take every other motion as before.
+
+Searching by structure: `:sgrep pattern` finds the forms shaped like a pattern, and
+`:sreplace pattern => replacement` rewrites them, in the whole buffer or a range.
+
+```
+:sgrep (if ?test ?then nil)
+:sreplace (if ?test ?then nil) => (when ?test ?then)
+:sreplace (not (not ?x)) => ?x
+:sreplace (let () ?body...) => (progn ?body...)
+```
+
+A pattern is Lisp code. It matches a form with the same elements however the form is
+spaced, broken over lines or commented. `?name` matches any one element, and the same name
+again must match the same text; `?name...` matches any number of elements, none included;
+`?_` and `?_...` match without being remembered. Symbols match without regard to case,
+strings and characters exactly, and a prefix (`'x`, `#'f`) is part of the shape. The code
+is not read by the Lisp reader, so nothing is interned or evaluated, and what a variable
+matched is put back as it was written. Forms inside a rewritten form are rewritten too, an
+element that began a line still begins one, at the indentation of its new place, and the
+whole command is one undo step. `:sgrep` fills the match list (`:cnext`, `:clist`);
+`:sgrep!` shows it.
 
 Buffers and windows: every file opened stays loaded in the buffer list, with its cursor
 and undo history, until `:bdelete`. `:ls` lists the buffers (`%` current, `#` alternate, `a`
@@ -146,7 +240,9 @@ and `:w` streams unchanged parts straight from the copy. Because the copy is pri
 original can be rewritten underneath without harm. The swap file for such a buffer records
 only the changed pieces, so it is as small as your edits; `:recover` rebuilds the buffer
 from it and the copy. The copy is deleted when you quit (after a crash it is kept while a
-swap file can still use it). Whole-buffer commands (`/`, `:g`, `:%s`) still read the whole
+swap file can still use it). Going from the hex view back to text after changing bytes
+writes a further copy; each is deleted as soon as neither the text nor an undo step reads
+from it, and the change of view is refused if the disk has no room for it. Whole-buffer commands (`/`, `:g`, `:%s`) still read the whole
 file, at roughly a million lines a second. The threshold is `lvi::*lazy-file-bytes*`.
 
 Hex view: `:hex` (or `lvi -b file`) shows the buffer as bytes, `:nohex` goes back. Each row
@@ -256,7 +352,53 @@ Swap files: a modified buffer is saved to `$XDG_STATE_HOME/lvi/swap/` (default
 `~/.local/state/lvi/swap/`) after 200 changes or 4 idle seconds, and on SIGHUP or SIGTERM.
 Opening a file that has a swap file reports it and uses `.swo`, `.swn`, ... so nothing is
 overwritten; `:recover` (or `lvi -r file`) restores it, and writing the buffer removes the
-swap file. Output from other Lisp threads goes to `lvi.log` next to the swap directory.
+swap file. `:discard` deletes the swap files earlier sessions left for the current file,
+together with the private copies of a large file that they need; `lvi -r` shows how much
+those hold. Output from other Lisp threads goes to `lvi.log` next to the swap directory.
+
+Interrupting: `^C` stops a command that is taking long: a search, `:g`, `:%s`, `:sum`,
+`:strings`, `:hexdiff`, a change of view or the load of a large file, a macro that never
+ends, and the program run by `:grep` or `:make`. What the command had already changed is one
+undo step. After a second, the message line says the editor is working. Writing a file is
+never interrupted. One command on one very long line (a single regular expression match)
+cannot be stopped part way.
+
+Undo tree: a change made after an undo starts another branch, and `u` cannot reach the
+changes it left behind. lvi keeps every text the buffer has held (up to `undolevels`),
+numbered in the order they were made:
+- `g-` and `g+` go to the text made just before or just after this one, whatever branch it
+  is on. `u` and `^R` then carry on along that branch.
+- `:earlier N` and `:later N` go N texts back or on; `:earlier 10m` goes to the text of ten
+  minutes ago (`s` `m` `h` `d`), and `:earlier 1f` to the text the file held one write ago.
+- `:undolist` lists the texts, with the one each was made from and when it was made.
+- `:undodiff` shows in a window above how the text differs from the file as written, and
+  `:undodiff 10m` (or `3`, or `1f`) how it differs from the text of then, as a unified
+  diff. `:q` closes the window.
+The times are kept in the undo file, so `:earlier 2d` works across sessions; the branches
+are not, only the path `u` and `^R` walk. The hex view has `u` and `^R` only.
+
+Persistent undo: with `undofile` (on by default), `:w` also saves the buffer's undo and redo
+steps to `$XDG_STATE_HOME/lvi/undo/`, and opening the file again brings them back, so `u`
+reaches changes from earlier sessions. Each step is stored as the stretch of text it
+replaced, and the history is used only if the file is byte for byte what lvi wrote (a
+SHA-256 is kept), so a file changed by another program starts with no history. It covers
+files read whole into memory (under 8 MB) written from the text view; steps made in the hex
+view are not saved. An undo file not rewritten for 90 days is deleted.
+
+Log files: `:follow` shows the lines another program adds to the file as they are written,
+like `tail -f`. A window whose cursor is on the last line stays on the last line; one
+elsewhere stays where it is. Only whole lines are shown. A file that is cut short, or
+replaced by a new file of the same name, is read again from its start. Changing the
+buffer, or `:follow!`, stops it.
+
+`:filter /pattern/` opens a window of only the lines that match (`:filter!` of only those
+that do not). It is the file seen through a filter, not a copy: a line changed, deleted or
+added there is changed, deleted or added in the file's buffer, as one undo step of the
+file, and `u` and `^R` there undo and redo the file. `:%s`, `J`, `dd`, `o` and the rest all
+work. Enter goes to the line in the file. A line edited so that it no longer matches stays
+until the file is filtered again; a change made in the file's own window shows in the
+filter window at the next command given there. Lines that `:follow` adds appear in the
+filter window as they arrive, so `:follow` then `:filter /ERROR/` watches a log for errors.
 
 ## REPL
 
@@ -276,9 +418,27 @@ and backtrace appear in the buffer with a `[1] CL-USER>` prompt; type a restart 
 `swank-repl` contrib are used through `eval-and-grab-output` instead.
 
 From a source buffer: `:eval` evaluates the top-level form at the cursor (or a range),
-`:load` and `:compile` load or compile the file in the connected Lisp, `:describe sym` and
+`:load` loads the file in the connected Lisp, `:describe sym` and
 `K` describe the symbol under the cursor (`K` runs `man` when not connected), `:interrupt`
-interrupts the evaluation, `:disconnect` closes the connection.
+interrupts the evaluation, `:disconnect` closes the connection. And:
+
+- `^N` and `^P` in insert mode complete the symbol before the cursor from the symbols the
+  Lisp knows, in the package of the nearest `in-package` form above. In the REPL buffer,
+  where those keys walk the history, Tab completes.
+- When a space is typed after `(name`, the message line shows the arguments of `name`
+  (the `arglist` option, on by default). `:arglist [name]` shows them on request.
+- `:compile` compiles and loads the file. The compiler's notes and warnings become the
+  match list, the cursor goes to the first, and `:cnext`, `:cprevious` and `:clist` move
+  through them as they do after `:make`. `:compile!` opens the list.
+- `:inspect form` evaluates a form and shows its value in a window: its slots, elements or
+  parts. Enter on a part goes into it, `^T` comes back, `:q` closes the window. With no
+  form it inspects the value of the symbol under the cursor.
+- `:macroexpand` replaces the form the cursor is in with its expansion, one step;
+  `:macroexpand!` expands it all the way down. It is an ordinary change, so `u` puts the
+  form back.
+
+Completion and macro expansion wait up to five seconds for the Lisp's answer; `^C` stops
+waiting.
 
 ## Navigation
 
@@ -290,6 +450,12 @@ interrupts the evaluation, `:disconnect` closes the connection.
 - When there are several definitions (a generic function and its methods), `^]` goes to the
   first and reports the count; `:tnext` and `:tprevious` step through them, `:tselect N`
   jumps to one, and `:tselect` alone opens them in a list buffer.
+- `:grep pattern [files]` runs `grepprg` (default `grep -nH`; `rg --vimgrep` works too) and
+  `:make [arguments]` runs `makeprg` (default `make`). Lines of the output of the form
+  `file:line:text` or `file:line:column:text` become the same list of matches: the cursor
+  goes to the first, `:cnext` `:cprevious` `:cfirst` `:clast` `:cc N` move through them, and
+  `:clist` (or `:grep!`, `:make!`) opens the list buffer. A `%` on its own in the arguments
+  is the current file. `^C` stops the program.
 - `:xref [kind] [name]` asks the connected Lisp for cross references and opens the list
   buffer. Kinds: `calls` (the default: who calls it), `callees`, `references`, `binds`,
   `sets`, `macroexpands`, `specializes`. The name defaults to the symbol under the cursor.
@@ -306,38 +472,70 @@ the editor in `lvi:in-editor`, which runs it on the editor thread between keystr
 
 ## Extending
 
-Everything the editor is built from is available to `init.lisp` or `:lisp`:
+Everything the editor is built from is available to `init.lisp` or `:lisp`. Each
+definition takes a documentation string where `defun` takes one, and is refused without
+it: the first line is what `g?` and the lists in `:help` show, the lines after it appear
+under the entry in `:help`.
 
 ```lisp
 (in-package :lvi-user)
 
 ;; A motion: BODY returns (values line col).
 (defmotion next-blank-line ("gb") (:jump t) (ed line col count)
+  "Forward to the next empty line."
   (let ((b (editor-buffer ed)))
     (values (or (loop for l from (1+ line) below (line-count b)
                       when (string= "" (line-text b l)) return l)
                 (motion-failed))
             0)))
 
-;; An ex command.
+;; An ex command. (:args "[file]" would be what :help shows after its name.)
 (defex "wc" (:range :none) (ed inv)
+  "Show how many characters the buffer holds."
   (set-message ed "~D characters" (buffer-length (editor-buffer ed))))
 
 ;; An option.
-(defoption keywordprg :type string :default "man" :abbrev "kp")
+(defoption keywordprg :type string :default "man" :abbrev "kp"
+  :doc "The program K runs on the word under the cursor.")
 
-;; A hook: strip trailing blanks from Lisp files before writing.
+;; A hook.
 (defhook strip-trailing-blanks :buf-write-pre (ed :pattern "*.lisp,*.asd")
+  "Strip trailing blanks from Lisp files before they are written."
   (execute-ex-line ed "%s/\\s\\+$//e" :record nil))
+
+;; A colour theme: what it does not say, the theme it inherits from does.
+(deftheme dusk (:inherit dark)
+  "The dark theme with amber comments."
+  (comment :fg "#d19a66" :italic t))
+
+;; An insert-mode key. The state holds what the insert loop knows.
+(definsert insert-date ("<C-l>") (ed state)
+  "Insert today's date."
+  (lvi::insert-at-cursor ed (lvi::run-shell-capture "date +%F | tr -d '\\n'")))
 ```
 
-`defoperator`, `defcommand`, `deftextobject` and `defvisual` work the same way.
+`defoperator`, `defcommand`, `deftextobject`, `defvisual`, `defcmdline` (a key of the
+command line) and `defhex` (a key of the hex view) work the same way, as does
+`(defface name number "doc")`, which names a kind of text for code of your own to paint
+with; `(set-theme "dusk")` chooses a theme from Lisp. A form with no
+documentation string signals an error when it is loaded, so the rest of `init.lisp` is not
+read and the message line says which definition it was. `add-hook` takes `:doc`; an
+`:autocmd` is described by the command it runs.
 
 Hook events: `:buf-read-post :buf-write-pre :buf-write-post :buf-enter :insert-enter
 :insert-leave :cursor-hold :editor-start :editor-quit`. From ex, `:autocmd Event pattern cmd`
 registers the same hooks with vim's event names (`BufReadPost BufWritePre BufWritePost
 BufEnter InsertEnter InsertLeave CursorHold VimEnter VimLeave`), `:autocmd [Event]` lists
 them and `:autocmd! [Event]` removes them.
+
+`:saveimage file` writes the editor as it is now as a new program: its own code and
+everything `init.lisp`, `:lisp` and `:source` have defined or loaded since it started
+(commands, motions, options and their values, hooks, mappings, abbreviations, libraries).
+The program starts as lvi does with all of that in place, and reads `init.lisp` again only
+if it has changed since, so a long `init.lisp` costs nothing at startup. Buffers and
+registers are not part of it. The editor goes on running while a copy of it writes the
+file, which takes a few seconds and about 50 MB. It cannot be done while connected to a
+Lisp or running a Swank server.
 
 `:execute` builds a command from Lisp: strings are used as they are, other forms are
 evaluated in `lvi-user` and their printed value spliced in.
@@ -371,12 +569,24 @@ evaluated in `lvi-user` and their printed value spliced in.
 | `src/insert.lisp`, `visual.lisp`, `block.lisp`, `cmdline.lisp` | Other modes |
 | `src/reformat.lisp` | `=` (Lisp and bracket indenters) and `gq` |
 | `src/sexp.lisp` | S-expression motions and text objects |
+| `src/paredit.lisp` | Slurp, barf, raise, splice, wrap, moving elements |
+| `src/sform.lisp` | `:sgrep` and `:sreplace`: Lisp forms matched and rewritten by shape |
+| `src/preview.lisp` | What `:s`, `:g`, `/` and `?` will do, shown while they are typed |
+| `src/theme.lisp` | Faces, colour themes, `:colorscheme` and `:highlight` |
 | `src/regex.lisp`, `search.lisp` | vi patterns translated to cl-ppcre, line-wise search |
 | `src/ex-parse.lisp`, `ex-commands.lisp` | Ex language |
 | `src/hooks.lisp` | `defhook`, `:autocmd`, `:execute` |
 | `src/swap.lisp` | Swap files and recovery |
-| `src/repl.lisp` | Swank server, Swank client, REPL buffer, `:eval :load :compile :describe K` |
+| `src/undofile.lisp` | Undo history kept across sessions |
+| `src/undotree.lisp` | `g- g+ :earlier :later :undolist :undodiff` over every text the buffer has held |
+| `src/view.lisp` | A window of text the editor made (a diff, the inspector, a filter) |
+| `src/logview.lisp` | `:follow` a growing file; `:filter`, a window of some of a file's lines |
+| `src/interrupt.lisp` | Stopping a long command with `^C` |
+| `src/repl.lisp` | Swank server, Swank client, REPL buffer, `:eval :load :describe K` |
+| `src/slime.lisp` | Completion, argument lists, `:compile` notes, `:inspect`, `:macroexpand` |
+| `src/image.lisp` | `:saveimage` |
 | `src/tags.lisp` | `^] ^T :tag :tselect`, tags files, `:xref`, the list buffer |
+| `src/quickfix.lisp` | `:grep`, `:make` and the `:c...` commands over the same list |
 | `src/help.lisp` | `:help`, built from the command, key and option tables |
 | `src/terminal.lisp` | Raw mode via sb-posix, key decoding, SIGWINCH (the porting surface) |
 | `src/display.lisp` | Render to a cell grid, diff to escape sequences |
@@ -387,5 +597,5 @@ evaluated in `lvi-user` and their printed value spliced in.
 - Patterns are translated to cl-ppcre regex strings rather than parse trees.
 - Swank (SLIME) instead of Slynk, and lvi is also a Swank client with its own REPL.
 - Not implemented: scroll-region output optimization (the cell diff already sends only
-  changed cells), vim's undo tree.
+  changed cells).
 - `:normal` accepts `<Esc>`-style key notation.

@@ -33,11 +33,11 @@
 
 ;;; Binding objects
 
-(defstruct motion name fn (kind :exclusive) jump char-arg keep-col eol)
-(defstruct operator name fn keys)
-(defstruct command name fn char-arg repeat (undo t))
-(defstruct textobj name fn)
-(defstruct visual-command name fn char-arg)
+(defstruct motion name doc fn (kind :exclusive) jump char-arg keep-col eol)
+(defstruct operator name doc fn keys)
+(defstruct command name doc fn char-arg repeat (undo t))
+(defstruct textobj name doc fn)
+(defstruct visual-command name doc fn char-arg)
 
 (defstruct region
   start end
@@ -56,49 +56,103 @@
 
 (defmacro defmotion (name keys (&key (kind :exclusive) jump char-arg keep-col eol)
                      (ed line col count &optional (char (gensym "CHAR"))) &body body)
-  "Define a motion bound to KEYS. BODY returns (values line col).
-KIND is :exclusive, :inclusive or :linewise."
-  `(let ((m (make-motion :name ',name :kind ,kind :jump ,jump :char-arg ,char-arg
-                         :keep-col ,keep-col :eol ,eol
-                         :fn (lambda (,ed ,line ,col ,count ,char)
-                               (declare (ignorable ,ed ,line ,col ,count ,char))
-                               (block ,name ,@body)))))
-     (dolist (k ',keys) (keymap-bind *motion-map* k m))
-     ',name))
+  "Define a motion bound to KEYS. BODY begins with a documentation string and
+returns (values line col). KIND is :exclusive, :inclusive or :linewise."
+  (multiple-value-bind (doc body) (take-docstring (format nil "The motion ~(~A~)" name) body)
+    `(let ((m (make-motion :name ',name :doc ,doc :kind ,kind :jump ,jump :char-arg ,char-arg
+                           :keep-col ,keep-col :eol ,eol
+                           :fn (lambda (,ed ,line ,col ,count ,char)
+                                 (declare (ignorable ,ed ,line ,col ,count ,char))
+                                 (block ,name ,@body)))))
+       (dolist (k ',keys) (keymap-bind *motion-map* k m))
+       ',name)))
 
 (defmacro defoperator (name keys (ed region register) &body body)
-  "Define an operator. BODY receives a resolved REGION and the target register."
-  `(let ((o (make-operator :name ',name :keys (mapcar #'parse-key-notation ',keys)
-                           :fn (lambda (,ed ,region ,register)
-                                 (declare (ignorable ,ed ,region ,register))
-                                 (block ,name ,@body)))))
-     (dolist (k ',keys) (keymap-bind *operator-map* k o))
-     ',name))
+  "Define an operator. BODY begins with a documentation string and receives a
+resolved REGION and the target register."
+  (multiple-value-bind (doc body) (take-docstring (format nil "The operator ~(~A~)" name) body)
+    `(let ((o (make-operator :name ',name :doc ,doc :keys (mapcar #'parse-key-notation ',keys)
+                             :fn (lambda (,ed ,region ,register)
+                                   (declare (ignorable ,ed ,region ,register))
+                                   (block ,name ,@body)))))
+       (dolist (k ',keys) (keymap-bind *operator-map* k o))
+       ',name)))
 
 (defmacro defcommand (name keys (&key char-arg repeat (undo t)) (ed cmd) &body body)
-  "Define a normal-mode command. REPEAT makes it dot-repeatable."
-  `(let ((c (make-command :name ',name :char-arg ,char-arg :repeat ,repeat :undo ,undo
-                          :fn (lambda (,ed ,cmd) (declare (ignorable ,ed ,cmd)) (block ,name ,@body)))))
-     (dolist (k ',keys) (keymap-bind *command-map* k c))
-     ',name))
+  "Define a normal-mode command. BODY begins with a documentation string.
+REPEAT makes it dot-repeatable."
+  (multiple-value-bind (doc body) (take-docstring (format nil "The command ~(~A~)" name) body)
+    `(let ((c (make-command :name ',name :doc ,doc :char-arg ,char-arg :repeat ,repeat :undo ,undo
+                            :fn (lambda (,ed ,cmd) (declare (ignorable ,ed ,cmd)) (block ,name ,@body)))))
+       (dolist (k ',keys) (keymap-bind *command-map* k c))
+       ',name)))
 
 (defmacro deftextobject (name keys (ed line col count) &body body)
-  "Define a text object. BODY returns a REGION."
-  `(let ((o (make-textobj :name ',name
-                          :fn (lambda (,ed ,line ,col ,count)
-                                (declare (ignorable ,ed ,line ,col ,count))
-                                (block ,name ,@body)))))
-     (dolist (k ',keys) (keymap-bind *textobj-map* k o))
-     ',name))
+  "Define a text object. BODY begins with a documentation string and returns a REGION."
+  (multiple-value-bind (doc body) (take-docstring (format nil "The text object ~(~A~)" name) body)
+    `(let ((o (make-textobj :name ',name :doc ,doc
+                            :fn (lambda (,ed ,line ,col ,count)
+                                  (declare (ignorable ,ed ,line ,col ,count))
+                                  (block ,name ,@body)))))
+       (dolist (k ',keys) (keymap-bind *textobj-map* k o))
+       ',name)))
 
 (defmacro defvisual (name keys (&key char-arg) (ed region cmd) &body body)
-  "Define a visual-mode command. Return :stay to remain in visual mode."
-  `(let ((v (make-visual-command :name ',name :char-arg ,char-arg
-                                 :fn (lambda (,ed ,region ,cmd)
-                                       (declare (ignorable ,ed ,region ,cmd))
-                                       (block ,name ,@body)))))
-     (dolist (k ',keys) (keymap-bind *visual-map* k v))
-     ',name))
+  "Define a visual-mode command. BODY begins with a documentation string.
+Return :stay to remain in visual mode."
+  (multiple-value-bind (doc body) (take-docstring (format nil "The visual-mode command ~(~A~)" name) body)
+    `(let ((v (make-visual-command :name ',name :doc ,doc :char-arg ,char-arg
+                                   :fn (lambda (,ed ,region ,cmd)
+                                         (declare (ignorable ,ed ,region ,cmd))
+                                         (block ,name ,@body)))))
+       (dolist (k ',keys) (keymap-bind *visual-map* k v))
+       ',name)))
+
+;;; Insert mode and the command line
+;;;
+;;; Their keys are single keys that act at once, so there is no parser: the
+;;; loop that reads a key looks it up here, and a key that is not here is typed
+;;; text. A command gets the editor and the state of the loop that called it.
+
+(defvar *insert-map* (make-keymap))
+(defvar *cmdline-map* (make-keymap))
+
+(defstruct insert-command name doc fn)
+(defstruct cmdline-command name doc fn)
+
+(defstruct (insert-state (:conc-name ins-))
+  replace          ; true in replace mode
+  (replaced '())   ; what replace mode typed over, newest first, for backspace
+  read-key)        ; a function that reads the next key and records it for . to repeat
+
+(defstruct (cmdline-state (:conc-name cl-))
+  text             ; the line: a string with a fill pointer
+  prompt
+  history          ; earlier lines of this kind, newest first
+  (hpos -1))       ; which of them is shown, or -1
+
+(defmacro definsert (name keys (ed state) &body body)
+  "Define an insert-mode key. KEYS are key notations, or forms that make a list
+of keys. BODY begins with a documentation string; STATE is an INSERT-STATE."
+  (multiple-value-bind (doc body) (take-docstring (format nil "The insert-mode key ~(~A~)" name) body)
+    `(let ((c (make-insert-command :name ',name :doc ,doc
+                                   :fn (lambda (,ed ,state)
+                                         (declare (ignorable ,ed ,state))
+                                         (block ,name ,@body)))))
+       (dolist (k (list ,@keys)) (keymap-bind *insert-map* k c))
+       ',name)))
+
+(defmacro defcmdline (name keys (ed state) &body body)
+  "Define a key of the command line (: / ? !). KEYS are key notations, or forms
+that make a list of keys. BODY begins with a documentation string; STATE is a
+CMDLINE-STATE."
+  (multiple-value-bind (doc body) (take-docstring (format nil "The command-line key ~(~A~)" name) body)
+    `(let ((c (make-cmdline-command :name ',name :doc ,doc
+                                    :fn (lambda (,ed ,state)
+                                          (declare (ignorable ,ed ,state))
+                                          (block ,name ,@body)))))
+       (dolist (k (list ,@keys)) (keymap-bind *cmdline-map* k c))
+       ',name)))
 
 (defun find-motion (spec) (keymap-lookup *motion-map* (parse-key-notation spec)))
 (defun find-operator (spec) (keymap-lookup *operator-map* (parse-key-notation spec)))
@@ -138,8 +192,10 @@ KIND is :exclusive, :inclusive or :linewise."
 
 (defun lookup-binding (ed first-key maps &key self-keys)
   "Read keys until they name a binding in MAPS. Returns the binding, or :self
-when the keys repeat SELF-KEYS (dd, cc, g~~)."
-  (let ((seq (list first-key)))
+when the keys repeat SELF-KEYS (dd, cc, g~~). When the keys stop naming
+anything, a binding that a shorter run of them named is returned and the keys
+after it are read again: > is an operator although >) is a command."
+  (let ((seq (list first-key)) (best nil) (best-length 0))
     (loop
       (when (and self-keys
                  (or (equal seq self-keys)
@@ -149,12 +205,15 @@ when the keys repeat SELF-KEYS (dd, cc, g~~)."
             (prefix (or (some (lambda (m) (keymap-prefix-p m seq)) maps)
                         (and self-keys (> (length self-keys) (length seq))
                              (equal seq (subseq self-keys 0 (length seq)))))))
+        (when exact (setf best exact best-length (length seq)))
         (cond ((and exact (not prefix)) (return exact))
               (prefix
                (let ((k (next-key ed)))
                  (when (eql k +esc+) (cancel-silently))
                  (setf seq (append seq (list k)))))
-              (exact (return exact))
+              (best
+               (push-keys ed (nthcdr best-length seq) :noremap t)
+               (return best))
               (t (if (eql first-key +esc+) (cancel-silently) (vi-error))))))))
 
 (defun read-prefix (ed cmd k)
@@ -290,6 +349,10 @@ when the keys repeat SELF-KEYS (dd, cc, g~~)."
                                                                      (offset-line (editor-buffer ed)
                                                                                   (repl-input-start (current-repl ed))))))
            (repl-submit ed))
+          ((and (motion-p b) (eq (motion-name b) 'next-line-start)
+                (buffer-property (editor-buffer ed) :enter-fn))
+           ;; A window whose lines Enter acts on (the inspector).
+           (funcall (buffer-property (editor-buffer ed) :enter-fn) ed))
           ((and (motion-p b) (eq (motion-name b) 'next-line-start) (list-buffer-p ed))
            (select-list-entry ed))
           ((and (motion-p b) (eq (motion-name b) 'next-line-start)
@@ -337,10 +400,21 @@ when the keys repeat SELF-KEYS (dd, cc, g~~)."
         (editor-cmdline ed) nil)
   (clamp-cursor ed))
 
+(defmacro with-interruption ((ed) &body body)
+  "Run BODY as a command that ^C can stop (see interrupt.lisp)."
+  `(let ((*interrupt-fn* (and (editor-interrupt-fn ,ed)
+                              (lambda () (funcall (editor-interrupt-fn ,ed) ,ed))))
+         (*busy-fn* (and (editor-busy-fn ,ed)
+                         (lambda () (funcall (editor-busy-fn ,ed) ,ed)))))
+     ,@body))
+
 (defun editor-step (ed)
   "Read and execute one normal-mode command, reporting errors in the editor."
-  (handler-case (progn (execute-next-command ed)
-                      (swap-after-command ed))
+  (handler-case (with-interruption (ed)
+                  (execute-next-command ed)
+                  (without-interruption
+                    (filter-sync ed)
+                    (swap-after-command ed)))
     (vi-error (e)
       (recover-from-error ed)
       (when (vi-error-bell e) (ring-bell ed))

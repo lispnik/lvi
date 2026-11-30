@@ -10,7 +10,7 @@
 
 (in-package #:lvi)
 
-(defstruct hook name event pattern fn)
+(defstruct hook name event pattern fn doc)
 
 (defvar *hooks* '())
 
@@ -25,21 +25,25 @@
     (:editor-start "VimEnter")
     (:editor-quit "VimLeave" "VimLeavePre")))
 
-(defun add-hook (name event fn &key pattern)
-  "Install FN (a function of the editor) for EVENT, replacing a hook of the same NAME."
+(defun add-hook (name event fn &key pattern doc)
+  "Install FN (a function of the editor) for EVENT, replacing a hook of the same
+NAME. DOC, which says what the hook is for, must be given."
   (unless (assoc event *hook-events*) (error "Unknown hook event ~S" event))
+  (require-doc (format nil "The hook ~(~A~)" name) doc)
   (setf *hooks* (append (remove name *hooks* :key #'hook-name :test #'equal)
-                        (list (make-hook :name name :event event :pattern pattern :fn fn))))
+                        (list (make-hook :name name :event event :pattern pattern :fn fn :doc doc))))
   name)
 
 (defun remove-hook (name)
   (setf *hooks* (remove name *hooks* :key #'hook-name :test #'equal)))
 
 (defmacro defhook (name event (ed &key pattern) &body body)
-  "Run BODY with ED bound to the editor whenever EVENT happens.
-PATTERN restricts the hook to buffers whose file matches a glob."
-  `(add-hook ',name ,event (lambda (,ed) (declare (ignorable ,ed)) (block ,name ,@body))
-             :pattern ,pattern))
+  "Run BODY with ED bound to the editor whenever EVENT happens. BODY begins
+with a documentation string. PATTERN restricts the hook to buffers whose file
+matches a glob."
+  (multiple-value-bind (doc body) (take-docstring (format nil "The hook ~(~A~)" name) body)
+    `(add-hook ',name ,event (lambda (,ed) (declare (ignorable ,ed)) (block ,name ,@body))
+               :pattern ,pattern :doc ,doc)))
 
 (defun glob-to-regex (glob)
   (with-output-to-string (out)
@@ -89,7 +93,12 @@ PATTERN restricts the hook to buffers whose file matches a glob."
 (defun autocmd-name (event pattern command)
   (list :autocmd event pattern command))
 
-(defex "autocmd" (:abbrev "au" :range :none :bang t :bar nil) (ed inv)
+(defex "autocmd" (:abbrev "au" :args "[Event [pattern command]]" :range :none :bang t :bar nil) (ed inv)
+  "Run an ex command whenever an event happens to a file that matches a pattern.
+:autocmd Event pattern command adds one, as in :autocmd BufWritePre *.lisp
+%s/\\s\\+$//e. The pattern is a glob on the file name; several are separated by
+commas, as are several events. :autocmd [Event] lists them, and :autocmd!
+[Event] removes them. :help events lists the events."
   (let* ((words (split-sequence-blanks (exinv-args inv)))
          (args (exinv-args inv)))
     (cond
@@ -124,7 +133,8 @@ PATTERN restricts the hook to buffers whose file matches a glob."
            (let ((command command))
              (add-hook (autocmd-name event pattern command) event
                        (lambda (e) (execute-ex-line e command :record nil))
-                       :pattern pattern))))))))
+                       :pattern pattern
+                       :doc (format nil "Run the ex command: ~A" command)))))))))
 
 ;;; :execute
 
@@ -149,7 +159,10 @@ evaluated and their PRINC output used. Returns the concatenation."
               pieces)))
     (apply #'concatenate 'string (nreverse pieces))))
 
-(defex "execute" (:abbrev "exe" :range :none :bar nil) (ed inv)
+(defex "execute" (:abbrev "exe" :args "expression ..." :range :none :bar nil) (ed inv)
+  "Run the ex command made by joining strings and the values of Lisp forms.
+A string is used as it is; any other form is evaluated in package LVI-USER and
+its printed value used: :execute \"normal \" (* 2 3) \"j\"."
   (let ((*editor* ed))
     (let ((command (execute-arguments (exinv-args inv))))
       (execute-ex-line ed command :record nil))))

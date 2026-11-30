@@ -278,6 +278,7 @@
   (unwind-protect
        (progn
          (lvi:defhook count-inserts :insert-leave (ed)
+           "Say which line insert mode was left on."
            (lvi:set-message ed "left insert on line ~D" (1+ (lvi:cursor-line ed))))
          (let ((ed (run-keys (nl "a" "|b") "ix<Esc>")))
            (is (string= "left insert on line 2" (message ed)))))
@@ -286,7 +287,9 @@
 (test failing-hook-reports-error
   (unwind-protect
        (progn
-         (lvi:defhook broken :insert-enter (ed) (error "oops"))
+         (lvi:defhook broken :insert-enter (ed)
+           "A hook that fails, to see that the editor carries on."
+           (error "oops"))
          (let ((ed (run-keys "|a" "ix<Esc>")))
            (is (string= "|xa" (result ed)))))
     (lvi:remove-hook 'broken)))

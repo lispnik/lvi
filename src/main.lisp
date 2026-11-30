@@ -56,11 +56,16 @@
               (t (let ((exrc (merge-pathnames ".exrc" (user-homedir-pathname))))
                    (when (probe-file exrc) (source-file ed exrc)))))
         (unless (equal init "NONE")
-          (let ((lisp-init (merge-pathnames ".config/lvi/init.lisp" (user-homedir-pathname))))
-            (when (probe-file lisp-init)
-              (let ((*package* (find-package '#:lvi-user))
-                    (*editor* ed))
-                (load lisp-init))))))
+          (let ((lisp-init (lisp-init-path)))
+            ;; A saved image (image.lisp) already holds what init.lisp defines.
+            (restore-saved-editor-state ed)
+            (cond ((saved-init-current-p)
+                   (setf *init-stamp* (file-stamp lisp-init)))
+                  ((probe-file lisp-init)
+                   (let ((*package* (find-package '#:lvi-user))
+                         (*editor* ed))
+                     (setf *init-stamp* (file-stamp lisp-init))
+                     (load lisp-init)))))))
     (error (e) (set-error-message ed (format nil "Error in startup files: ~A" e)))))
 
 (defun split-bar-all (s)
@@ -71,24 +76,35 @@
   (let ((ed (make-instance 'editor)))
     (setf (editor-read-key-fn ed)
           (lambda (ed)
-            (let ((idle-done nil))
+            (let ((idle-done nil) (followed 0))
               (loop
                 (let ((k (terminal-read-key
                           term :poll (lambda (elapsed)
                                        (cond ((remote-pending-p) :remote)
+                                             ;; A followed file is looked at here, so that a
+                                             ;; quiet one does not keep the editor from idling.
+                                             ((and (any-following-p ed)
+                                                   (>= (- elapsed followed) +follow-seconds+)
+                                                   (progn (setf followed elapsed)
+                                                          (follow-poll ed)))
+                                              :follow)
                                              ((and (not idle-done) (>= elapsed +swap-idle-seconds+))
                                               (setf idle-done t)
                                               :idle))))))
                   (case k
-                    (:resize (refresh-terminal-size term) (redisplay ed))
-                    (:remote (run-remote-calls ed) (redisplay ed))
-                    (:idle (swap-idle ed) (run-hooks ed :cursor-hold) (redisplay ed))
+                    (:resize (setf followed 0) (refresh-terminal-size term) (redisplay ed))
+                    (:remote (setf followed 0) (run-remote-calls ed) (redisplay ed))
+                    (:follow (setf followed 0) (redisplay ed))
+                    (:idle (setf followed 0) (swap-idle ed) (run-hooks ed :cursor-hold) (redisplay ed))
                     (t (return k)))))))
           (editor-key-pending-fn ed)
           (lambda (ed &key (timeout 0))
             (declare (ignore ed))
             (terminal-input-pending-p term timeout))
           (editor-before-block-fn ed) #'redisplay
+          (editor-interrupt-fn ed)
+          (lambda (ed) (declare (ignore ed)) (terminal-interrupt-p term))
+          (editor-busy-fn ed) #'show-busy
           (editor-bell-fn ed) (lambda () (terminal-bell term))
           (editor-clipboard-fn ed)
           (lambda (text)
@@ -174,6 +190,8 @@ threads (Swank workers, compiler notes) never lands on the terminal."
       (unwind-protect
            (progn
              (set-screen-size ed (terminal-rows term) (terminal-cols term))
+             ;; For the colours this terminal has: a saved image keeps its theme.
+             (apply-theme)
              (load-init-files ed (getf options :init))
              (when (getf options :readonly) (setf (option :readonly) t))
              (let ((files (getf options :files)))
@@ -189,9 +207,9 @@ threads (Swank workers, compiler notes) never lands on the terminal."
                                           (start-swank-server (getf options :swank)))
                  (error (e) (set-error-message ed (format nil "Swank: ~A" e)))))
              (dolist (c (getf options :commands))
-               (handler-case (execute-ex-line ed (if (and (plusp (length c)) (char= (char c 0) #\/))
+               (handler-case (with-interruption (ed) (execute-ex-line ed (if (and (plusp (length c)) (char= (char c 0) #\/))
                                                       c c)
-                                              :record nil)
+                                              :record nil))
                  (vi-error (e) (set-error-message ed (or (vi-error-message e) "")))))
              (run-hooks ed :editor-start)
              (main-loop ed))

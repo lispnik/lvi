@@ -28,6 +28,8 @@
    (long-message :initform '() :accessor editor-long-message)
    (cmdline :initform nil :accessor editor-cmdline)
    (confirm-match :initform nil :accessor editor-confirm-match)
+   (preview :initform nil :accessor editor-preview
+            :documentation "What the command line being typed would do, for the display (preview.lisp).")
    (registers :initform (make-hash-table) :reader editor-registers)
    (sources :initform '() :accessor editor-sources)
    (read-key-fn :initarg :read-key-fn :accessor editor-read-key-fn)
@@ -38,6 +40,10 @@
    (shell-fn :initform nil :accessor editor-shell-fn
              :documentation "Runs an interactive shell command on the terminal, or NIL when headless.")
    (suspend-fn :initform nil :accessor editor-suspend-fn)
+   (interrupt-fn :initform nil :accessor editor-interrupt-fn
+                 :documentation "Called with the editor while a command runs; true once ^C has been typed.")
+   (busy-fn :initform nil :accessor editor-busy-fn
+            :documentation "Called with the editor when a command has run long enough to say so.")
    (recording :initform nil :accessor editor-recording)
    (record-buffer :initform (make-array 0 :adjustable t :fill-pointer t) :accessor editor-record-buffer)
    (map-depth :initform 0 :accessor editor-map-depth)
@@ -227,11 +233,14 @@ forever once empty, so a :normal argument can never read the terminal."
                         (not (funcall (editor-key-pending-fn ed) ed)))
                (funcall (editor-before-block-fn ed) ed))
              (let ((k (funcall (editor-read-key-fn ed) ed)))
+               (note-command-start)
                (setf (editor-map-depth ed) 0)
                (when (editor-recording ed)
                  (vector-push-extend k (editor-record-buffer ed)))
                (return (values k nil))))
             ((source-has-keys src)
+             ;; A macro or mapping that never ends can be stopped.
+             (poll-interrupt)
              (let ((k (svref (key-source-keys src) (key-source-index src))))
                (incf (key-source-index src))
                (return (values k (key-source-noremap src)))))
@@ -307,12 +316,14 @@ forever once empty, so a :normal argument can never read the terminal."
                 (,lt (if (buffer-hex ,b) "" (line-text ,b ,l)))
                 (,n (line-count ,b)))
            (unwind-protect (progn ,@body)
-             (when (and (eq ,b (editor-buffer ,ed))
-                        (not *undo-touched*)
-                        (not (eq ,before (buffer-text ,b))))
-               (record-undo ,b ,before ,l ,c)
-               (unless (or *u-command* (buffer-hex ,b))
-                 (note-line-change ,ed ,l ,lt (/= ,n (line-count ,b))))))))))
+             ;; Also what is left of a command that ^C stopped.
+             (without-interruption
+               (when (and (eq ,b (editor-buffer ,ed))
+                          (not *undo-touched*)
+                          (not (eq ,before (buffer-text ,b))))
+                 (record-undo ,b ,before ,l ,c)
+                 (unless (or *u-command* (buffer-hex ,b))
+                   (note-line-change ,ed ,l ,lt (/= ,n (line-count ,b)))))))))))
 
 (defparameter +u-mark+ (code-char 0))
 
@@ -343,6 +354,9 @@ forever once empty, so a :normal argument can never read the terminal."
 
 (defun undo-step (ed from to)
   "Move one step from list FROM (an accessor's name) to list TO."
+  (when (buffer-property (editor-buffer ed) :filter)
+    ;; A window onto some of a file's lines: it is the file that is undone (logview.lisp).
+    (return-from undo-step (filter-undo ed from to)))
   (let* ((b (editor-buffer ed))
          (entry (first (funcall from b))))
     (unless entry
@@ -370,6 +384,7 @@ forever once empty, so a :normal argument can never read the terminal."
         ((eq (buffer-kind b) :help) "[Help]")
         ((eq (buffer-kind b) :history) "[History]")
         ((eq (buffer-kind b) :hexlist) "[Results]")
+        ((eq (buffer-kind b) :view) (format nil "[~A]" (buffer-property b :title)))
         (t "[No Name]")))
 
 (defun file-info-message (ed)
@@ -438,6 +453,7 @@ changes in the buffer left behind are thrown away."
           (handler-case (load-file-into-buffer b path)
             (error (e) (vi-error "~A: ~A" path e)))
         (when old (setf (editor-alternate-file ed) old))
+        (when lines (load-undo-file b))
         (cond
           (existing
            ;; Reloading: the new buffer takes the old one's place everywhere.

@@ -20,6 +20,7 @@
    #:rope-delete #:rope-chars #:rope-lines #:rope-line-start #:rope-line-of
    ;; extension API
    #:defmotion #:defoperator #:defcommand #:deftextobject #:defvisual
+   #:definsert #:defcmdline #:defhex
    #:defex #:defoption #:option
    #:region #:make-region #:region-start #:region-end #:region-kind
    #:region-start-line #:region-end-line
@@ -29,6 +30,7 @@
    #:in-editor #:call-in-editor
    #:defhexstruct #:define-hexstruct #:read-hexstruct #:define-hexmagic
    #:defhook #:add-hook #:remove-hook #:run-hooks
+   #:defface #:deftheme #:set-theme
    #:*statusline-function*))
 
 (defpackage #:lvi-user
