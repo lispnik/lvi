@@ -34,6 +34,16 @@
             :documentation "What the command line being typed would do, for the display (preview.lisp).")
    (registers :initform (make-hash-table) :reader editor-registers)
    (sources :initform '() :accessor editor-sources)
+   (pasted :initform nil :accessor editor-pasted
+           :documentation "The text that came with the last <Paste> key.")
+   (mouse-event :initform nil :accessor editor-mouse-event
+                :documentation "What came with the last <Mouse> key: (kind row column), from 0.")
+   (mouse-anchor :initform nil :accessor editor-mouse-anchor
+                 :documentation "Where the mouse button went down: (buffer line column).")
+   (ex-mode :initform nil :accessor editor-ex-mode
+            :documentation "True in ex mode (exmode.lisp).")
+   (ex-mode-fn :initform nil :accessor editor-ex-mode-fn
+               :documentation "Called with the editor to run ex mode on whatever it is attached to.")
    (read-key-fn :initarg :read-key-fn :accessor editor-read-key-fn)
    (key-pending-fn :initform (constantly nil) :initarg :key-pending-fn :accessor editor-key-pending-fn)
    (before-block-fn :initform nil :initarg :before-block-fn :accessor editor-before-block-fn)
@@ -63,6 +73,10 @@
    (normal-maps :initform (make-hash-table :test 'equal) :reader editor-normal-maps)
    (insert-maps :initform (make-hash-table :test 'equal) :reader editor-insert-maps)
    (history :initform (make-hash-table) :reader editor-history)
+   (history-added :initform '() :accessor editor-history-added
+                  :documentation "The lines typed in this session, newest first, as (kind . line).")
+   (history-file :initform nil :accessor editor-history-file
+                 :documentation "The file the history is saved to when the editor is left, or NIL.")
    (files :initform '() :accessor editor-files)
    (file-index :initform 0 :accessor editor-file-index)
    (alternate-file :initform nil :accessor editor-alternate-file)
@@ -237,8 +251,7 @@ forever once empty, so a :normal argument can never read the terminal."
              (let ((k (funcall (editor-read-key-fn ed) ed)))
                (note-command-start)
                (setf (editor-map-depth ed) 0)
-               (when (editor-recording ed)
-                 (vector-push-extend k (editor-record-buffer ed)))
+               (when (editor-recording ed) (record-key ed k))
                (return (values k nil))))
             ((source-has-keys src)
              ;; A macro or mapping that never ends can be stopped.
@@ -249,6 +262,16 @@ forever once empty, so a :normal argument can never read the terminal."
             ((key-source-barrier src)
              (return (values +esc+ t)))
             (t (pop (editor-sources ed)))))))
+
+(defun record-key (ed k)
+  "Add K to the macro being recorded. Pasted text is recorded as typed, and
+the mouse not at all: where it pointed means nothing later."
+  (let ((record (editor-record-buffer ed)))
+    (case k
+      (:mouse)
+      (:paste (loop for ch across (or (editor-pasted ed) "")
+                    do (vector-push-extend (if (char= ch #\Newline) +cr+ ch) record)))
+      (t (vector-push-extend k record)))))
 
 (defun next-char (ed)
   "Next key, which must be a character (for f, t, r, m, q, @ ...)."

@@ -29,7 +29,7 @@
     ("lt" . #\<) ("bar" . #\|) ("bslash" . #\\) ("del" . :delete)
     ("up" . :up) ("down" . :down) ("left" . :left) ("right" . :right)
     ("home" . :home) ("end" . :end) ("pageup" . :page-up) ("pagedown" . :page-down)
-    ("insert" . :insert)))
+    ("insert" . :insert) ("paste" . :paste) ("mouse" . :mouse)))
 
 (defun parse-key-name (name)
   "Key for the text inside <...>, or NIL."
@@ -65,7 +65,7 @@
         (t (string key))))
 
 (defparameter *special-keys*
-  #(:up :down :left :right :home :end :page-up :page-down :insert :delete))
+  #(:up :down :left :right :home :end :page-up :page-down :insert :delete :paste :mouse))
 
 (defun encode-key (key)
   "Character for KEY in a register: special keys map to private-use characters."

@@ -192,12 +192,20 @@
 shell command as its input. The file is replaced in one step and keeps its
 mode; a symbolic or hard link is written through. ! writes where a check
 would refuse. Writing the whole buffer to its own file removes its swap file
-and, with 'undofile', saves its undo history beside it."
-  (write-command ed inv))
+and, with 'undofile', saves its undo history beside it. In the history
+window, :w alone makes what the window holds the history."
+  (write-buffer-or-history ed inv))
+
+(defun write-buffer-or-history (ed inv)
+  "Write as :w does: in the history window with no file named, save the history."
+  (if (and (history-buffer-p (editor-buffer ed)) (string= (trim-blanks (exinv-args inv)) ""))
+      (save-history-window ed)
+      (write-command ed inv)))
 
 (defex "wq" (:complete :file :abbrev "wq" :args "[file]" :bang t :default :all) (ed inv)
-  "Write the buffer, then close the window or quit."
-  (write-command ed inv)
+  "Write the buffer, then close the window or quit.
+This is :w followed by :q, in the history window as elsewhere."
+  (write-buffer-or-history ed inv)
   (execute-ex-line ed (if (exinv-bang inv) "q!" "q") :record nil))
 
 (defex "wall" (:abbrev "wa" :range :none) (ed inv)
@@ -212,9 +220,11 @@ and, with 'undofile', saves its undo history beside it."
   (quit-editor ed))
 
 (defex "xit" (:complete :file :abbrev "x" :args "[file]" :bang t :default :all) (ed inv)
-  "Write the buffer if it has changed, then close the window or quit (ZZ)."
-  (when (or (buffer-modified-p (editor-buffer ed)) (plusp (length (exinv-args inv))))
-    (write-command ed inv))
+  "Write the buffer if it has changed, then close the window or quit (ZZ).
+In the history window this saves the history, as :wq does there."
+  (when (or (buffer-modified-p (editor-buffer ed)) (plusp (length (exinv-args inv)))
+            (history-buffer-p (editor-buffer ed)))
+    (write-buffer-or-history ed inv))
   (leave-window-or-quit ed inv))
 
 (defex "xall" (:abbrev "xa" :range :none :bang t) (ed inv)
@@ -924,6 +934,10 @@ keys. ! types them without your mappings."
     (cond ((boolean-option-p o) (format nil "~:[no~;  ~]~A" v (opt-name o)))
           (t (format nil "  ~A=~A" (opt-name o) v)))))
 
+(defun describe-option (o)
+  "An option's value and, beside it, what the option is for."
+  (format nil "~A~24T~A" (format-option o) (doc-summary (opt-doc o))))
+
 (defun set-one-option (ed arg)
   (let* ((eq-pos (position-if (lambda (c) (find c "=:")) arg))
          (op (and eq-pos (> eq-pos 0) (find (char arg (1- eq-pos)) "+-^") (char arg (1- eq-pos))))
@@ -946,7 +960,7 @@ keys. ! types them without your mappings."
                      (#\- (if (integerp v) (- (opt-value o) v) (opt-value o)))
                      (#\^ (if (integerp v) (* (opt-value o) v) (concatenate 'string v (opt-value o))))
                      (t v)))))
-          ((eql suffix #\?) (show-lines ed (list (format-option o))))
+          ((eql suffix #\?) (show-lines ed (list (describe-option o))))
           ((eql suffix #\&) (setf (option (opt-name o)) (opt-default o)))
           ((or (eql suffix #\!) inv)
            (unless (boolean-option-p o) (ex-error "Invalid argument: ~A" arg))
@@ -955,7 +969,7 @@ keys. ! types them without your mappings."
            (unless (boolean-option-p o) (ex-error "Invalid argument: ~A" arg))
            (setf (opt-value o) nil))
           ((boolean-option-p o) (setf (opt-value o) t))
-          (t (show-lines ed (list (format-option o)))))
+          (t (show-lines ed (list (describe-option o)))))
     (when (member (opt-name o) '("number" "list" "wrap" "tabstop" "hlsearch") :test #'string=)
       (setf (editor-redraw-full ed) t))))
 
@@ -977,7 +991,7 @@ keys. ! types them without your mappings."
   "Show or change options.
 :set alone shows those that differ from their defaults, :set all every one.
 opt turns an option on and noopt off; invopt or opt! turns it over; opt? shows
-it; opt& gives it its default; opt=value sets it, and opt+=value and
+it and what it is for; opt& gives it its default; opt=value sets it, and opt+=value and
 opt-=value add to and take from a number or add to text. Short names work:
 :set ts=4 noic."
   (let ((args (split-set-arguments (exinv-args inv))))

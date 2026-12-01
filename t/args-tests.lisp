@@ -31,6 +31,10 @@
   (is (equal "NONE" (lvi::startup-init (parse-args "--clean"))))
   (is (equal "light" (lvi::startup-theme (parse-args "--theme=light")))))
 
+(test themes-can-be-listed
+  (is-true (lvi::startup-list-themes (parse-args "--themes")))
+  (is (null (lvi::startup-list-themes (parse-args "--theme" "dark")))))
+
 (test swank-takes-a-port-only-if-it-is-one
   (is (= 4005 (lvi::startup-swank (parse-args "--swank"))))
   (is (= 5000 (lvi::startup-swank (parse-args "--swank" "5000"))))

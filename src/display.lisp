@@ -266,10 +266,11 @@ each character starts. Returns (values cells attrs starts)."
           do (let ((cl (char-cells ch col)))
                (unless (eq cl :combining)
                  (dolist (c cl) (grid-put g row col c attr) (incf col)))))
-    ;; After the command line, the completions still to come.
+    ;; After the command line, the completions still to come, as far as they
+    ;; fit: the last column is left alone.
     (when (and cmdline (editor-cmdline-hint ed))
-      (loop for ch across (editor-cmdline-hint ed)
-            for c from (+ col 3) below cols
+      (loop for ch across (printable-line (editor-cmdline-hint ed))
+            for c from (+ col 3) below (1- cols)
             do (grid-put g row c ch 4)))
     (let ((end col))
       (when (and (option :ruler) (not cmdline) (not (statusline-visible-p ed)))

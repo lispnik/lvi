@@ -327,12 +327,16 @@
   "Go to the definition of the symbol under the cursor; ^T comes back.
 A connected Lisp is asked first, then the buffer is searched for a definition
 form, then a tags file. With several definitions it goes to the first: :cnext
-and :clist reach the others."
-  (find-tag ed (symbol-at-cursor-or-lose ed)))
+and :clist reach the others. In the help it goes to what the help says of
+the name under the cursor."
+  (if (help-buffer-p (editor-buffer ed))
+      (follow-help-link ed)
+      (find-tag ed (symbol-at-cursor-or-lose ed))))
 
 (defcommand tag-pop ("<C-t>") (:undo nil) (ed cmd)
   "Go back to where the last ^] or jump from a list came from.
-In the inspector, back to the object inspected before."
+In the inspector, back to the object inspected before; in the help, to the
+part of it read before."
   (let ((back (buffer-property (editor-buffer ed) :back-fn)))
     (if back (funcall back ed) (pop-tag ed))))
 

@@ -139,3 +139,14 @@
          (is (string= "zzpick apple" (line-after ":zzpick ap<Tab>")))
          (is (string= "zzpick apricot" (line-after ":zzpick ap<Tab><Tab>"))))
     (setf lvi::*ex-commands* (remove "zzpick" lvi::*ex-commands* :key #'lvi::excmd-name :test #'string=))))
+
+(test a-long-hint-stops-short-of-the-last-column
+  (let ((ed (make-test-editor "|x" :rows 5 :cols 30)))
+    (setf (lvi::editor-cmdline ed) (cons ":" "e a")
+          (lvi::editor-cmdline-hint ed) (format nil "(1 of 9) ~{~A~^ ~}" (loop repeat 9 collect "a-long-name/")))
+    (let* ((g (lvi::render ed))
+           (row (lvi::grid-row-string g 4)))
+      (is (lvi::string-prefix-p ":e a   (1 of 9) a-long-name/" row))
+      (is (char= #\Space (char row 29)) "the bottom right cell is left alone")
+      (is (find-if-not (lambda (ch) (char= ch #\Space)) row :start 24 :end 29)
+          "the hint runs up to the column before it"))))

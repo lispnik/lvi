@@ -101,15 +101,27 @@
 (defun term-flush (term)
   (finish-output (terminal-out term)))
 
+(defun terminal-mouse (term on)
+  "Ask the terminal to report the mouse (clicks, drags with a button held and
+the wheel, with SGR coordinates), or to stop."
+  (dolist (mode '(1000 1002 1006))
+    (term-write term (format nil "~C[?~D~:[l~;h~]" #\Esc mode on)))
+  (term-flush term))
+
 (defun terminal-start (term)
   (terminal-raw term)
   (refresh-terminal-size term)
-  ;; Alternate screen, clear.
-  (term-write term (format nil "~C[?1049h~C[H~C[2J" #\Esc #\Esc #\Esc))
+  ;; Alternate screen, clear; pasted text arrives between brackets. Lines do
+  ;; not wrap: every cell is written where it belongs, and a terminal that
+  ;; wraps as soon as the last column is written would otherwise scroll the
+  ;; screen when the bottom right cell is.
+  (term-write term (format nil "~C[?1049h~C[H~C[2J~C[?2004h~C[?7l" #\Esc #\Esc #\Esc #\Esc #\Esc))
+  (when (option :mouse) (terminal-mouse term t))
   (term-flush term))
 
 (defun terminal-stop (term)
-  (term-write term (format nil "~C[0m~C[?25h~C[?1049l" #\Esc #\Esc #\Esc))
+  (terminal-mouse term nil)
+  (term-write term (format nil "~C[?7h~C[?2004l~C[0m~C[?25h~C[?1049l" #\Esc #\Esc #\Esc #\Esc #\Esc))
   (term-flush term)
   (terminal-restore term))
 
@@ -166,6 +178,41 @@ it for the next key read, unless ^C is in it: then it is all thrown away."
       (setf (terminal-end term) 0)
       t)))
 
+(defun mouse-event (params press)
+  "The key for an SGR mouse report: PARAMS is \"<button;column;row\" and PRESS
+is false for a button let go. (:mouse KIND ROW COLUMN), both from 0, or NIL
+for a report of no use here."
+  (let ((numbers (mapcar (lambda (s) (parse-integer s :junk-allowed t))
+                         (uiop:split-string (subseq params 1) :separator ";"))))
+    (when (and (= (length numbers) 3) (every #'integerp numbers))
+      (destructuring-bind (button col row) numbers
+        (let ((kind (cond ((= (logand button 64) 64)
+                           (case (logand button 3) (0 :wheel-up) (1 :wheel-down)))
+                          ((/= (logand button 3) 0) nil)       ; only the left button
+                          ((not press) :release)
+                          ((= (logand button 32) 32) :drag)
+                          (t :press))))
+          (and kind (list :mouse kind (max 0 (1- row)) (max 0 (1- col)))))))))
+
+(defun read-paste (term)
+  "The text the terminal sends between ESC [ 200 ~ and ESC [ 201 ~, the first
+of which has been read. Line ends come as carriage returns."
+  (let ((bytes (make-array 256 :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0))
+        (end (map 'vector #'char-code (format nil "~C[201~~" #\Esc))))
+    (loop
+      (let ((b (terminal-read-byte term 2)))
+        (unless b (return))                ; the terminal stopped half way
+        (vector-push-extend b bytes)
+        (let ((n (fill-pointer bytes)))
+          (when (and (>= n (length end))
+                     (not (mismatch end bytes :start2 (- n (length end)))))
+            (setf (fill-pointer bytes) (- n (length end)))
+            (return)))))
+    (let ((text (decode-octets (coerce bytes '(simple-array (unsigned-byte 8) (*))))))
+      (substitute #\Newline #\Return
+                  (cl-ppcre:regex-replace-all (format nil "~C~C" #\Return #\Newline) text
+                                              (string #\Newline))))))
+
 (defun read-csi (term)
   "Decode the rest of ESC [ ... Returns a key or NIL for an unknown sequence."
   (let ((params (make-string-output-stream)) final)
@@ -177,12 +224,15 @@ it for the next key read, unless ^C is in it: then it is all thrown away."
             (write-char (code-char b) params))))
     (let ((p (get-output-stream-string params)))
       (case final
+        ((#\M #\m) (and (plusp (length p)) (char= (char p 0) #\<) (mouse-event p (char= final #\M))))
         (#\A :up) (#\B :down) (#\C :right) (#\D :left)
         (#\H :home) (#\F :end)
         (#\~ (let ((n (parse-integer p :junk-allowed t)))
                (case n
                  ((1 7) :home) ((4 8) :end) (2 :insert) (3 :delete)
-                 (5 :page-up) (6 :page-down) (t nil))))
+                 (5 :page-up) (6 :page-down)
+                 (200 (cons :paste (read-paste term)))
+                 (t nil))))
         (t nil)))))
 
 (defun decode-utf8 (term lead)

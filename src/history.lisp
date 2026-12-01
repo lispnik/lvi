@@ -8,7 +8,9 @@
 ;;;; being typed last. It is an ordinary buffer: any command edits it. Enter in
 ;;;; normal mode closes the window and runs the line under the cursor in the
 ;;;; window it was opened from. q/ and q? do the same for searches. Edits to
-;;;; the buffer are not kept; only lines that are run join the history.
+;;;; the buffer are not kept, and only lines that are run join the history,
+;;;; unless the buffer is written: :w makes what it holds the history
+;;;; (histfile.lisp).
 
 (in-package #:lvi)
 
@@ -22,7 +24,9 @@
   (let ((b (make-buffer))
         (alt (editor-alternate-buffer ed))
         (lines (reverse (gethash kind (editor-history ed)))))
-    (setf (buffer-kind b) :history)
+    (setf (buffer-kind b) :history
+          ;; The line being typed is not history yet (see SAVE-HISTORY-WINDOW).
+          (buffer-property b :pending) pending)
     (set-buffer-string b (format nil "~{~A~%~}~A" lines pending))
     (ensure-layout ed)
     (let ((origin (editor-current-win ed)))
@@ -37,7 +41,7 @@
     (let ((line (last-line b)))
       (setf (window-top ed) (max 0 (- line (- +history-window-height+ 2))))
       (set-cursor ed line (max 0 (1- (line-length b line)))))
-    (set-message ed "Enter runs the line under the cursor, :q closes")))
+    (set-message ed "Enter runs the line under the cursor, :w keeps changes made here, :q closes")))
 
 (defun history-accept (ed)
   "Enter in the history window: close it and run the line under the cursor."
@@ -62,8 +66,10 @@
 (defex "history" (:complete '(":" "/" "?") :abbrev "his" :args "[: / ?]" :range :none) (ed inv)
   "Open the history window on the ex commands entered, or with / or ? on the searches.
 It is an ordinary buffer, oldest line first. Enter in normal mode closes it
-and runs the line under the cursor; :q closes it and runs nothing. q: q/ and
-q? open it too, and so does the 'cedit' key on the command line."
+and runs the line under the cursor; :q closes it and runs nothing. :w makes
+what the buffer holds the history: lines deleted there are forgotten and
+lines changed stay changed, here and in the history file. q: q/ and q? open
+it too, and so does the 'cedit' key on the command line."
   (let ((arg (trim-blanks (exinv-args inv))))
     (cond ((string= arg "") (open-history-window ed #\:))
           ((and (= (length arg) 1) (find (char arg 0) ":/?"))

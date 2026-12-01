@@ -21,6 +21,15 @@
 ;;;;   u32 off -> entry[n]    a pointer: the value is the offset in the file of
 ;;;;                          what follows the arrow (~> counts from the start
 ;;;;                          of the record the field is in)
+;;;;   cstr name if has_name  a field that is there only if what follows "if" is
+;;;;                          not zero: a field, or fields and numbers with
+;;;;                          + - * / % & | == != < > <= >= ! and brackets
+;;;;   let strs = u64[shoff + shstrndx*shentsize + 24]
+;;;;                          a name for a number worked out from fields read so
+;;;;                          far; TYPE[offset] is the number at that offset in
+;;;;                          the file. It takes no bytes
+;;;;   u32 name @ strs        a number that is an offset into a table of text:
+;;;;                          the text at strs + name is shown beside it
 ;;;;
 ;;;; Templates are named by :structdef, or in a file read by :structload:
 ;;;;
@@ -47,7 +56,10 @@
 
 (defstruct field
   kind type big name bits struct
-  count               ; NIL, an integer, :REST, or (field-name operator number)
+  count               ; NIL, an integer, :REST, or an expression (see PARSE-EXPRESSION)
+  condition           ; an expression: the field is there only if it is not zero
+  value               ; for a let: the expression that is its value
+  table               ; the name of the let that holds the offset of this field's table of text
   count-text
   enum                ; ((value . name) ...)
   show                ; :unix :filetime or :dos, for a number that is a date
@@ -58,16 +70,114 @@
   '("char" "str" "string" "bytes" "hex" "pad" "skip" "cstr" "asciiz" "zstr"
     "time32" "time64" "filetime" "dostime" "auto"))
 
+;;; Expressions
+;;;
+;;; A count, a condition and the value of a let are arithmetic on the integer
+;;; fields read so far. An expression is read into a tree: an integer,
+;;; (:field NAME), (:at TYPE BIG EXPRESSION) for the number at an offset in the
+;;; file, (:neg X), (:not X), or (OPERATOR X Y) with the operator as a string.
+
+(defparameter *expression-levels*
+  '(("|") ("&") ("==" "!=" "<=" ">=" "<" ">") ("+" "-") ("*" "/" "%"))
+  "The operators of an expression, those that bind loosest first.")
+
+(defun expression-tokens (text)
+  "The numbers, names and operators of TEXT, or NIL if something in it is none of them."
+  (let ((tokens '()) (at 0) (n (length text)))
+    (loop
+      (setf at (or (position-if-not #'blankp text :start at) n))
+      (when (>= at n) (return (nreverse tokens)))
+      (multiple-value-bind (start end)
+          (cl-ppcre:scan "^(?:0[xX][0-9a-fA-F]+|\\d+|[A-Za-z_][A-Za-z0-9_]*|==|!=|<=|>=|[-+*/%&|<>!()\\[\\]])"
+                         text :start at)
+        (declare (ignore start))
+        (unless end (return nil))
+        (push (subseq text at end) tokens)
+        (setf at end)))))
+
+(defun parse-expression (text what)
+  "The tree for the expression TEXT; WHAT says what it is, for a complaint."
+  (let ((tokens (or (expression-tokens text)
+                    (ex-error "Cannot read the ~A \"~A\": fields, numbers, + - * / % & | == != < > and brackets"
+                              what text))))
+    (labels ((fail ()
+               (ex-error "Cannot read the ~A \"~A\": fields, numbers, + - * / % & | == != < > and brackets"
+                         what text))
+             (peek () (first tokens))
+             (next () (or (pop tokens) (fail)))
+             (expect (token) (unless (equal (next) token) (fail)))
+             (level (levels)
+               (if (null levels)
+                   (unary)
+                   (let ((left (level (rest levels))))
+                     (loop while (member (peek) (first levels) :test #'equal)
+                           do (let ((operator (next)))
+                                (setf left (list operator left (level (rest levels))))))
+                     left)))
+             (unary ()
+               (cond ((equal (peek) "-") (next) (list :neg (unary)))
+                     ((equal (peek) "!") (next) (list :not (unary)))
+                     (t (primary))))
+             (primary ()
+               (let ((token (next)))
+                 (cond ((equal token "(") (prog1 (level *expression-levels*) (expect ")")))
+                       ((digit-char-p (char token 0)) (parse-integer-text token))
+                       ((not (or (alpha-char-p (char token 0)) (char= (char token 0) #\_))) (fail))
+                       ((equal (peek) "[")
+                        ;; TYPE[offset]: the number at that offset in the file.
+                        (multiple-value-bind (type big) (parse-value-type token (option :bigendian))
+                          (unless (and type (not (eq (vtype-kind type) :float))) (fail))
+                          (next)
+                          (prog1 (list :at type big (level *expression-levels*)) (expect "]"))))
+                       (t (list :field token))))))
+      (prog1 (level *expression-levels*)
+        (when tokens (fail))))))
+
+(defun expression-value (reader tree scopes owner)
+  "The value of the expression TREE, an integer, with the fields in SCOPES; OWNER names the field it belongs to."
+  (labels ((value (tree)
+             (cond
+               ((integerp tree) tree)
+               ((eq (first tree) :field)
+                (let ((cell (some (lambda (scope) (assoc (second tree) (car scope) :test #'string=)) scopes)))
+                  (unless cell
+                    (ex-error "\"~A\" in ~A is not an integer field before it" (second tree) owner))
+                  (or (cdr cell) 0)))
+               ((eq (first tree) :at)
+                (destructuring-bind (type big offset) (rest tree)
+                  (let* ((at (value offset))
+                         (size (vtype-size type))
+                         (octets (and (<= 0 at) (sr-octets reader at size))))
+                    (if (and octets (= (length octets) size))
+                        (bytes-integer octets 0 size big (eq (vtype-kind type) :signed))
+                        0))))
+               ((eq (first tree) :neg) (- (value (second tree))))
+               ((eq (first tree) :not) (if (zerop (value (second tree))) 1 0))
+               (t
+                (let ((a (value (second tree))) (b (value (third tree))))
+                  (flet ((truth (x) (if x 1 0)))
+                    (cond ((string= (first tree) "+") (+ a b))
+                          ((string= (first tree) "-") (- a b))
+                          ((string= (first tree) "*") (* a b))
+                          ((string= (first tree) "/") (if (zerop b) 0 (floor a b)))
+                          ((string= (first tree) "%") (if (zerop b) 0 (mod a b)))
+                          ((string= (first tree) "&") (logand a b))
+                          ((string= (first tree) "|") (logior a b))
+                          ((string= (first tree) "==") (truth (= a b)))
+                          ((string= (first tree) "!=") (truth (/= a b)))
+                          ((string= (first tree) "<") (truth (< a b)))
+                          ((string= (first tree) ">") (truth (> a b)))
+                          ((string= (first tree) "<=") (truth (<= a b)))
+                          (t (truth (>= a b))))))))))
+    (value tree)))
+
 (defun parse-field-count (text)
   (cond ((null text) nil)
         ((every #'digit-char-p text) (parse-integer text))
         ((string= text "*") :rest)
-        (t (multiple-value-bind (match regs)
-               (cl-ppcre:scan-to-strings "^([A-Za-z_][A-Za-z0-9_]*)\\s*(?:([-+*/])\\s*(\\d+))?$" text)
-             (unless match (ex-error "Cannot read the count [~A]: a number, a field, field+N, or *" text))
-             (list (aref regs 0)
-                   (and (aref regs 1) (char (aref regs 1) 0))
-                   (and (aref regs 2) (parse-integer (aref regs 2))))))))
+        (t (handler-case (parse-expression text "count")
+             (ex-error ()
+               (ex-error "Cannot read the count [~A]: a number, a field, field+N, or *" text))))))
 
 (defun parse-field-enum (text)
   "((value . name) ...) from \"1:file 2:dir\"."
@@ -93,7 +203,36 @@
 (defun parse-struct-field (text big-endian)
   "A field such as \"u32le magic\", \"char[8] name\", \"u16[n] xs\", \"u8 flag:1\",
 \"u8 kind = 1:a 2:b\", \"point p\" or \"u32 off -> point[n]\"."
-  (let ((whole (trim-blanks text)) (target nil) (relative nil) (enum nil))
+  (let ((whole (trim-blanks text)) (condition nil) (table nil))
+    ;; A let: a name for a number worked out from the fields before it.
+    (multiple-value-bind (match regs)
+        (cl-ppcre:scan-to-strings "^\\s*let\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*(.+?)\\s*$" text)
+      (when match
+        (return-from parse-struct-field
+          (make-field :kind :let :name (aref regs 0) :count-text (aref regs 1)
+                      :value (parse-expression (aref regs 1) "value of the let")))))
+    ;; A condition: the field is there only if it holds.
+    (multiple-value-bind (match regs) (cl-ppcre:scan-to-strings "^(.*?)\\s+if\\s+(.+?)\\s*$" text)
+      (when match
+        (setf text (aref regs 0)
+              condition (parse-expression (aref regs 1) "condition"))))
+    ;; A table of text that the value is an offset into.
+    (multiple-value-bind (match regs)
+        (cl-ppcre:scan-to-strings "^(.*?)\\s*@\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*$" text)
+      (when match
+        (setf text (aref regs 0) table (aref regs 1))))
+    (let ((field (parse-plain-field text whole big-endian)))
+      (when table
+        (unless (and (eq (field-kind field) :value) (not (eq (vtype-kind (field-type field)) :float))
+                     (null (field-count field)) (null (field-bits field)))
+          (ex-error "Only a single integer field can be looked up in a table: \"~A\"" whole))
+        (setf (field-table field) table))
+      (setf (field-condition field) condition)
+      field)))
+
+(defun parse-plain-field (text whole big-endian)
+  "The field TEXT, with any condition or table already taken off it; WHOLE is how it was written."
+  (let ((target nil) (relative nil) (enum nil))
     ;; A pointer: what is at the offset follows the arrow.
     (multiple-value-bind (match regs) (cl-ppcre:scan-to-strings "^(.*?)\\s*(->|~>)\\s*(.+)$" text)
       (when match
@@ -215,7 +354,7 @@ OFFSET]) in TEXT. Returns how many templates."
                    (ex-error "Unknown type or template: ~A  (:structdef lists the templates)" name))))
     (parse-struct-fields (format nil "~{~A~^,~}" texts))))
 
-(defex "structdef" (:abbrev "structd" :args "[name [fields]]" :range :none :bang t) (ed inv)
+(defex "structdef" (:abbrev "structd" :args "[name [fields]]" :range :none :bang t :bar nil) (ed inv)
   "Give a list of :struct fields a name, which is then a type: :structdef point i16 x, i16 y.
 With only a name it shows that template, with none it lists them all, and !
 removes one."
@@ -276,6 +415,7 @@ asking the first time a template is needed."
       (:bytes (format nil "bytes[~A]" (or count 1)))
       (:pad (format nil "pad[~A]" (or count 1)))
       (:cstr "cstr")
+      (:let "let")
       (:struct (format nil "~A~@[[~A]~]" (field-struct f) count)))))
 
 (defstruct (struct-reader (:conc-name sr-))
@@ -307,18 +447,20 @@ value of the field its count names, or with * as many as reach the end."
     (cond ((null count) nil)
           ((integerp count) count)
           ((eq count :rest) (floor (max 0 (- (sr-size reader) at)) (max 1 unit)))
-          (t (destructuring-bind (name operator number) count
-               (let ((cell (some (lambda (scope) (assoc name (car scope) :test #'string=)) scopes)))
-                 (unless cell
-                   (ex-error "The count \"~A\" of ~A is not an integer field before it" name
-                             (if (string= (field-name f) "") (field-type-text f) (field-name f))))
-                 (let ((value (or (cdr cell) 0)))
-                   (max 0 (case operator
-                            (#\+ (+ value number))
-                            (#\- (- value number))
-                            (#\* (* value number))
-                            (#\/ (if (zerop number) 0 (floor value number)))
-                            (t value))))))))))
+          (t (max 0 (expression-value reader count scopes
+                                      (if (string= (field-name f) "") (field-type-text f) (field-name f))))))))
+
+(defun table-text (reader f value scopes)
+  "The text at offset VALUE of the table field F names, or NIL if there is no such table or text."
+  (let* ((cell (some (lambda (scope) (assoc (field-table f) (car scope) :test #'string=)) scopes))
+         (base (and cell (cdr cell)))
+         (size (sr-size reader)))
+    (unless cell
+      (ex-error "The table \"~A\" of ~A is not a let before it" (field-table f) (field-name f)))
+    (when (and base (plusp base) (< -1 (+ base value) size))
+      (let* ((at (+ base value))
+             (end (or (rope-search-forward (sr-rope reader) (string (byte-char 0)) at) size)))
+        (decode-octets (sr-octets reader at (min (- end at) (* 4 +struct-shown-items+))))))))
 
 (defun field-key (name)
   "The keyword a field called NAME has in the data READ-HEXSTRUCT returns: hdr_len is :HDR-LEN."
@@ -428,7 +570,20 @@ and the fields' values as an alist."
                    (t (sr-octets reader at n)))))
       (dolist (f fields)
         (unless (field-bits f) (setf unit nil))
-        (ecase (field-kind f)
+        (ecase (if (and (field-condition f)
+                        (zerop (expression-value reader (field-condition f) scopes
+                                                 (if (string= (field-name f) "") (field-type-text f) (field-name f)))))
+                   :absent
+                   (field-kind f))
+          ;; A field whose condition does not hold takes no bytes and has no line.
+          ;; A count or condition after it that names it reads it as zero.
+          (:absent (note f nil))
+          (:let
+           (let ((value (expression-value reader (field-value f) scopes (field-name f))))
+             (note f value)
+             (datum f value)
+             (sr-line reader at 0 (full-name f) "let"
+                      (format nil "~D  (0x~(~X~))  = ~A" value value (field-count-text f)))))
           (:value
            (let* ((type (field-type f)) (size (vtype-size type)) (big (field-big f)))
              (cond
@@ -465,9 +620,13 @@ and the fields' values as an alist."
                                  (n (shown-items (loop for i below n
                                                        collect (decode-value type octets (* i size) big))))
                                  ((eq (vtype-kind type) :float) (decode-value type octets 0 big))
-                                 (t (format nil "~A  (0x~(~X~))~@[  ~A~]" (decode-value type octets 0 big)
+                                 (t (format nil "~A  (0x~(~X~))~@[  ~A~]~@[  \"~A\"~]"
+                                            (decode-value type octets 0 big)
                                             (bytes-integer octets 0 size big)
-                                            (integer-note f integer))))
+                                            (integer-note f integer)
+                                            (and (field-table f) integer
+                                                 (let ((text (table-text reader f integer scopes)))
+                                                   (and text (printable-bytes (encode-string text))))))))
                            (cond ((not present) nil)
                                  (n (and (<= n +struct-shown-items+) (array-writer f at n)))
                                  (t (scalar-writer f at))))
@@ -475,6 +634,11 @@ and the fields' values as an alist."
                                  (n (loop for i below n collect (value-datum type octets (* i size) big)))
                                  (t (value-datum type octets 0 big))))
                   (when integer (note f integer))
+                  ;; What a table has for the number is beside it in the data too.
+                  (when (and (field-table f) integer (sr-data reader) (string/= (field-name f) ""))
+                    (push (cons (field-key (concatenate 'string (field-name f) "@"))
+                                (table-text reader f integer scopes))
+                          data))
                   (when (and (null n) (not present)) (note f nil))
                   (when (and (field-target f) integer)
                     (push (cons (field-target f) (if (field-relative f) (+ base integer) integer))
@@ -645,13 +809,14 @@ the lines, each line's offset (or (offset . bytes)) and each line's writer."
                  collect (if (and bytes (plusp bytes)) (cons offset bytes) offset))
            (loop for row in rows collect (sixth row))))))))
 
-(defex "struct" (:abbrev "stru" :args "[count] type name, ... | auto" :range :none) (ed inv)
+(defex "struct" (:abbrev "stru" :args "[count] type name, ... | auto" :range :none :bar nil) (ed inv)
   "Hex view: read the bytes at the cursor as named fields, shown as a list.
 Fields are TYPE NAME, separated by commas: u32le magic, u8 n, char[n] name. A
 template's name stands for its fields, and a count before them reads that many
 records. :struct auto, or :struct alone the first time, recognises ELF,
-Mach-O, PNG, ZIP and gzip files. Enter on a line of the list goes to the
-field. :help struct-fields lists the forms a field takes."
+Mach-O, PE, PNG, BMP, WAV and other RIFF, ZIP, gzip, tar, SQLite and Java
+class files. Enter on a line of the list goes to the field. :help
+struct-fields lists the forms a field takes."
   (let* ((b (require-hex ed))
          (args (trim-blanks (exinv-args inv)))
          (args (cond ((string/= args "") (setf (editor-last-struct ed) args))
@@ -659,19 +824,71 @@ field. :help struct-fields lists the forms a field takes."
                      ;; Nothing asked for and nothing to repeat: see what the file is.
                      (t "auto")))
          (start (cursor-offset ed)))
+    ;; For :field NAME VALUE, which reads the same fields at the same place.
+    (setf (buffer-property b :struct-read) (cons args start))
     (multiple-value-bind (title lines offsets writers) (struct-results b args start)
       (show-hex-results ed title lines offsets
                         :writers writers
                         :refresh (lambda () (struct-results b args start))))))
 
-(defex "field" (:abbrev "fie" :args "value" :range :none :bar nil) (ed inv)
-  "In the list :struct shows: give the field on the cursor's line a new value.
-A number, the name of one of its values, text, hex digits, or the values of
-an array. It is written into the file's buffer, as one undo step there."
+(defun struct-rows (b args start)
+  "What the template or fields ARGS read in buffer B at START, as a list of
+(name line writer) for each field: LINE is its line of the list :struct shows."
+  (multiple-value-bind (title lines offsets writers) (struct-results b args start)
+    (declare (ignore title offsets))
+    (loop for line in lines
+          for writer in writers
+          ;; A line of the list is OFFSET  NAME  TYPE  VALUE.
+          for name = (second (split-words line))
+          when name collect (list name line writer))))
+
+(defun field-in-hex-view (ed text)
+  "In a hex view: show the field TEXT names, or with a value after the name give it that value."
+  (let* ((b (editor-buffer ed))
+         (read (or (buffer-property b :struct-read) (cons "auto" 0)))
+         (words (cl-ppcre:split "\\s+" (trim-blanks text) :limit 2))
+         (name (or (first words) (ex-error "Usage: field NAME [VALUE]   (a field of what :struct last read)")))
+         (rows (struct-rows b (car read) (cdr read)))
+         (row (or (find name rows :key #'first :test #'string=)
+                  ;; A name that ends a longer one, if only one field has it: cmds[0].cmdsize.
+                  (let ((ends (remove-if-not (lambda (row) (uiop:string-suffix-p (first row)
+                                                                                 (concatenate 'string "." name)))
+                                             rows)))
+                    (and ends (null (rest ends)) (first ends)))
+                  (ex-error "~A reads no field called ~A~@[  (it has ~{~A~^, ~}~:[~;, ...~])~]"
+                            (if (string= (car read) "auto") ":struct auto" (format nil ":struct ~A" (car read)))
+                            name
+                            (mapcar #'first (subseq rows 0 (min 6 (length rows))))
+                            (> (length rows) 6)))))
+    (destructuring-bind (full line writer) row
+      (cond
+        ((null (second words)) (show-lines ed (list line)))
+        ((null writer) (ex-error "~A is not a field that can be changed here" full))
+        (t
+         (multiple-value-bind (offset length chars) (funcall writer (second words))
+           (when (> (+ offset length) (buffer-length b)) (ex-error "The file has changed: read the fields again"))
+           (buffer-replace b offset (+ offset length) chars)
+           (setf (editor-redraw-full ed) t)
+           (let ((now (find full (struct-rows b (car read) (cdr read)) :key #'first :test #'string=)))
+             (show-lines ed (list (if now (second now) (format nil "~D byte~:P written at 0x~(~X~)"
+                                                               (length chars) offset)))))))))))
+
+(defex "field" (:abbrev "fie" :args "[name] value" :range :none :bar nil) (ed inv)
+  "Give a field that :struct reads a new value.
+In the list :struct shows, :field VALUE changes the field on the cursor's
+line. In the hex view itself, :field NAME VALUE changes the field of that
+name in what :struct last read there (or what :struct auto reads, if nothing
+has been), without opening the list; :field NAME alone shows it. A name may
+be the end of a longer one where that is not ambiguous. The value is a
+number, the name of one of the field's values, text, hex digits, or the
+values of an array. It is one undo step in the file's buffer."
   (let* ((buffer (editor-buffer ed))
-         (list (or (buffer-hexlist buffer)
-                   (ex-error "Use :field VALUE on a line of the list that :struct shows")))
-         (target (hexlist-target list))
+         (list (buffer-hexlist buffer)))
+    (unless list
+      (unless (buffer-hex buffer)
+        (ex-error "Use :field in a hex view, or on a line of the list that :struct shows"))
+      (return-from ex (field-in-hex-view ed (exinv-args inv))))
+    (let* ((target (hexlist-target list))
          (writers (hexlist-writers list))
          (line (cursor-line ed))
          (writer (and (< line (length writers)) (aref writers line)))
@@ -695,7 +912,7 @@ an array. It is written into the file's buffer, as one undo step there."
         (set-cursor ed (min line (last-line buffer)) 0)
         (hexlist-preview ed)
         (set-message ed "~D byte~:P written at 0x~(~X~); u in the window below undoes it"
-                     (length chars) offset)))))
+                     (length chars) offset))))))
 
 ;;; From Lisp
 ;;;
@@ -733,15 +950,20 @@ an array. It is written into the file's buffer, as one undo step there."
 
 (defun hexstruct-field-text (spec)
   "The field text for the Lisp field SPEC: (NAME TYPE &key BITS ENUM -> ~>)."
-  (destructuring-bind (name type &key bits enum ((:-> pointer)) ((:~> relative))) spec
-    (format nil "~A~@[ ~A~]~@[:~D~]~@[ = ~{~A~^ ~}~]~@[ -> ~A~]~@[ ~~> ~A~]"
+  (when (eq (first spec) :let)
+    (destructuring-bind (name value) (rest spec)
+      (return-from hexstruct-field-text (format nil "let ~A = ~A" (hexstruct-name name) value))))
+  (destructuring-bind (name type &key bits enum ((:-> pointer)) ((:~> relative)) ((:if condition)) table) spec
+    (format nil "~A~@[ ~A~]~@[:~D~]~@[ = ~{~A~^ ~}~]~@[ -> ~A~]~@[ ~~> ~A~]~@[ @ ~A~]~@[ if ~A~]"
             (hexstruct-type-text type)
             (and name (hexstruct-name name))
             bits
             (loop for (value . label) in enum
                   collect (format nil "~D:~A" value (if (stringp label) label (hexstruct-name label))))
             (and pointer (hexstruct-type-text pointer))
-            (and relative (hexstruct-type-text relative)))))
+            (and relative (hexstruct-type-text relative))
+            (and table (hexstruct-name table))
+            (and condition (if (stringp condition) condition (hexstruct-name condition))))))
 
 (defun define-hexstruct (name fields)
   "Define the template NAME from Lisp field specs (see DEFHEXSTRUCT). Returns NAME."
@@ -766,6 +988,10 @@ an array. It is written into the file's buffer, as one undo step there."
   (origin point)  (path (point n))        another template, and an array of them
   (off :u32 :-> (entry n))                a pointer to an offset in the file
                                           (:~> counts from the start of the record)
+  (name :cstr :if has-name)               there only if the field is not zero;
+  (pad (:pad 1) :if \"size & 1\")         or an expression, written as in :struct
+  (:let strs \"u64[shoff + 24]\")         a name for a number worked out so far
+  (name :u32 :table strs)                 an offset into a table of text at strs
 
 A hyphen in a name is an underscore in the template: MY-LEN is my_len in :struct."
   `(define-hexstruct ',name ',fields))
@@ -799,8 +1025,9 @@ bytes run out) and a list of alists is returned.
 Numbers are integers and floats (:NAN, :INF and :-INF for those), text fields
 are strings, bytes fields are octet vectors, arrays are lists, a nested
 template is an alist, and a field past the end of the bytes is NIL. What a
-pointer field P leads to is under the key :P->. A mistake in the template is
-signalled as an EX-ERROR."
+pointer field P leads to is under the key :P->, and the text a table has for
+a field N under :N@. A field whose condition does not hold is left out. A
+mistake in the template is signalled as an EX-ERROR."
   (let* ((in (or in (editor-buffer *editor*)))
          (rope (hexstruct-source-rope in))
          (big :keep)

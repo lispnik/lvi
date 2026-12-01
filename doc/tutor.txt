@@ -1,0 +1,189 @@
+===============================================================================
+=                      W e l c o m e   t o   l v i                            =
+===============================================================================
+
+  This is a copy of the tutorial that is yours to change: nothing you do
+  here touches a file you care about. It takes about twenty minutes, and
+  the way to learn is to do what each lesson says, not to read it.
+
+  Leave at any time with  :q!  and Enter. Start a fresh copy with  :tutor
+
+  Now press  j  until Lesson 1 fills the window.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  Lesson 1: MOVING
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+  h  left      j  down      k  up      l  right
+
+  1. Move around this lesson with h j k l until it feels easy.
+  2. A number first repeats a move:  5j  goes down five lines. Try it,
+     then come back with  5k
+  3. w  goes to the next word,  b  back a word,  e  to a word's end.
+     0  goes to the start of the line and  $  to its end.
+  4. gg  goes to the first line and  G  to the last.  ^F  (hold Control
+     and press f) goes on a window and  ^B  back one. Come back here with
+     /Lesson 1  and Enter.
+  5. The mouse works too: click to put the cursor somewhere, turn the
+     wheel to scroll.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  Lesson 2: THE TWO MODES
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+  Keys are commands until you ask to type text. Then they are text until
+  you press  Esc , which is always safe to press.
+
+  1. Put the cursor on the line marked --> and press  x  on each
+     letter that should not be there.
+
+  --> Thhe coww jumpped ovver thhe mooon.
+
+  2. On the next line put the cursor on the first  t , press  i , type
+     the missing word and press  Esc .   a  does the same after the
+     cursor, and  A  at the end of the line.
+
+  --> There is text from this line.
+  --> There is some text missing from this line.
+
+  3. o  opens a new line below and  O  one above, ready for typing. Open a
+     line under this one, type your name and press  Esc .
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  Lesson 3: OPERATORS AND MOTIONS
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+  A command is an operator followed by a move: the operator acts on what
+  the move passes over.  d  deletes,  c  changes (deletes, then lets you
+  type) and  y  copies.
+
+  1. dw  deletes to the next word. Delete the words that do not belong:
+
+  --> There are a some words fun that do not belong paper in this line.
+
+  2. d$  deletes to the end of the line and  dd  the whole line. Delete
+     the second copy of the line below with  dd .
+
+  --> Roses are red.
+  --> Roses are red.
+
+  3. cw  changes a word. Put the cursor on  lubw  and type  cwline  Esc
+
+  --> This lubw has a few wptfd that mrrf changing.
+
+  4. A count works on both parts:  d2w  deletes two words,  3dd  three
+     lines.
+  5. iw  and  aw  mean "this word", wherever in it the cursor is, and
+     i(  i"  ip  mean what is inside brackets, quotes or a paragraph. Put
+     the cursor inside the quotes and press  ci"  then type  yes  Esc
+
+  --> answer = "no, not at all"
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  Lesson 4: UNDO, REPEAT, PUT
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+  1. u  undoes the last change and  ^R  does it again. Delete a line
+     below with  dd , bring it back with  u , delete it again with  ^R .
+
+  --> one
+  --> two
+  --> three
+
+  2. .  repeats the last change. Press  x  on a letter, then  .  a few
+     times.
+  3. What  d  and  y  take goes where  p  can put it back.  dd  on the
+     line  --> b)  then  p  on the line  --> c)  puts them in order.
+
+  --> a) first
+  --> c) third
+  --> b) second
+
+  4. yy  copies a line without deleting it;  p  puts it after the cursor
+     and  P  before.
+  5. lvi keeps every text the buffer has had, not only the last line of
+     changes. After a  u  and a new change the old text is still there:
+     g-  goes back in time and  g+  forward, and  :earlier 1m  goes to
+     the text of a minute ago.  :undolist  shows them all.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  Lesson 5: SEARCH AND REPLACE
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+  1. /  and a word and Enter searches forward;  ?  searches back.  n
+     goes to the next match and  N  to the one before. Search for
+     errroor  and watch the cursor go there while you type.
+
+  --> There is an errroor on this line.
+
+  2. *  searches for the word under the cursor, and  %  on a bracket
+     goes to the one that matches it:  ( [ { } ] )
+  3. :s/old/new/  changes the first  old  on the line to  new , and
+     :s/old/new/g  every one. Put the cursor on the line below, type
+     :s/thee/the/g  slowly, and see the line change before you press
+     Enter.
+
+  --> thee best time to see thee flowers is in thee spring.
+
+  4. :%s/old/new/g  does it in the whole file, and a  c  after the  g
+     asks about each one.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  Lesson 6: SELECTING
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+  1. v  starts a selection that every move stretches;  V  selects whole
+     lines. Then an operator acts on it:  d  y  c  >  <
+     Select the middle line below with  V  and delete it with  d .
+
+  --> keep
+  --> remove
+  --> keep
+
+  2. Dragging the mouse with its button held selects in the same way.
+  3. Text pasted from another program goes in as it is. In another
+     window copy some text, come back and paste it under this line.
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  Lesson 7: FILES AND WINDOWS
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+  Commands that begin with  :  are typed on the last line and end with
+  Enter. Tab completes their names and what follows them.
+
+    :w            write the file              :q     leave
+    :w name       write it under a name       :q!    leave, losing changes
+    :e name       edit another file           :wq    write and leave
+    :ls           list the files being edited
+    :b name       go to one of them
+
+  1. Type  :col  then press Tab, then a space, then Tab a few times: the
+     colour themes go by. Enter picks one;  Esc  changes nothing.
+  2. :split  shows the file in two windows and  :vsplit  side by side.
+     ^W  then  j k h l  goes from window to window, and  ^W c  closes
+     one. Try  :split  then  ^W c
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  Lesson 8: FINDING OUT
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+  Everything lvi can do says what it does, so you need remember only how
+  to ask.
+
+  1. g?  and then any keys says what they would do, without doing it.
+     Try  g?dd  and  g?^W
+  2. :help  opens the whole description. In it,  ^]  on the name of a
+     command, key or option goes to what is said of it, and  ^T  comes
+     back.  ^^  (Control and 6) returns to your file.
+  3. :help  with a word goes straight there:  :help dd   :help :s
+     :help tabstop   :help options
+  4. :set  and an option's name with  ?  shows its value and what it is
+     for:  :set tabstop?
+  5. :whence  and the same word opens the Lisp source that defines it,
+     if you have the source;  ^T  comes back.
+
+  That is enough to edit with. The rest is in  :help : more motions and
+  text objects, registers and marks, macros ( q  and  @ ), the hex view,
+  following a log, and a Lisp at your fingertips with  :repl
+
+  Leave this tutorial with  :q!

@@ -57,7 +57,8 @@
 (defun keys-to-text (keys)
   (with-output-to-string (out)
     (dolist (k keys)
-      (cond ((key-enter-p k) (write-char #\Newline out))
+      (cond ((consp k) (write-string (rest k) out))      ; pasted text
+            ((key-enter-p k) (write-char #\Newline out))
             ((and (characterp k) (or (graphic-char-p k) (eql k +tab+))) (write-char k out))))))
 
 (defun abbrev-trigger-p (k)
@@ -105,15 +106,20 @@
       (setf (ins-read-key state) #'getk)
       (loop
         (let ((k (getk)))
+          ;; Pasted text is kept with its key, so that . and a count insert it again.
+          (when (eq k :paste)
+            (setf k (cons :paste (or (editor-pasted ed) ""))
+                  (first keys) k))
           (when (abbrev-trigger-p k)
             (expand-abbreviation ed))
           (when (eql k +esc+)
             (pop keys)
             (return (nreverse keys)))
           ;; Any other key ends the round of completions.
-          (unless (completion-key-p ed k) (setf *completion* nil))
+          (unless (and (not (consp k)) (completion-key-p ed k)) (setf *completion* nil))
           (handler-case
-              (let ((command (keymap-lookup *insert-map* (list k))))
+              (let ((command (keymap-lookup *insert-map* (list (if (consp k) (first k) k)))))
+                (when (consp k) (setf (editor-pasted ed) (rest k)))
                 (cond (command (funcall (insert-command-fn command) ed state))
                       ((keywordp k))
                       (t (insert-typed-char ed state k))))

@@ -122,6 +122,7 @@ COLUMN and filled to the width of the help. A blank line in it begins a new para
     (help-line doc "")
     (help-line doc "  :help TOPIC jumps to an ex command (:help :s), a key (:help dd, :help ^]),")
     (help-line doc "  an option (:help tabstop) or a section. ^^ returns to your file, / searches.")
+    (help-line doc "  ^] on a name here goes to what is said of it, and ^T comes back. :tutor teaches.")
     (help-line doc "  Everything below is read from the running editor: each command, key, option")
     (help-line doc "  and hook is described by the documentation its definition carries, so it")
     (help-line doc "  includes whatever init.lisp added. g? then a key says what the key does.")
@@ -214,14 +215,20 @@ COLUMN and filled to the width of the help. A blank line in it begins a new para
                    ("chunk[*] chunks" "as many as reach the end of the file")
                    ("u8 kind = 1:file 2:dir" "names for a field's values")
                    ("time32 made" "a date: time32 time64 filetime dostime")
-                   ("u32 off -> entry[n]" "a pointer: what is at that offset in the file (~> from the record's start)")))
+                   ("u32 off -> entry[n]" "a pointer: what is at that offset in the file (~> from the record's start)")
+                   ("cstr name if has_name" "there only if what follows if is not zero")
+                   ("pad[1] if size & 1" "a count or condition: + - * / % & | == != < > <= >= ! ( )")
+                   ("let t = u64[off + 24]" "a name for a number; TYPE[n] is the number at offset n")
+                   ("u32 name @ t" "an offset into a table of text at t: the text is shown")))
       (help-line doc (format nil "    ~A~26T~A" (first row) (second row))))
     (help-line doc "  A template file holds  struct NAME { TYPE NAME, ... }  with # comments;")
     (help-line doc "  ~/.lvi-structs and ./.lvi-structs are read the first time one is needed.")
-    (help-line doc "  :struct auto (or :struct alone, the first time) recognises ELF, Mach-O, PNG,")
-    (help-line doc "  ZIP and gzip files and reads them in their own byte order;  magic NAME HEXBYTES")
-    (help-line doc "  in a template file adds a format. In the list, :field VALUE gives the field on")
-    (help-line doc "  the cursor's line a new value (a number, a value's name, text, hex digits).")
+    (help-line doc "  :struct auto (or :struct alone, the first time) recognises ELF, Mach-O, PE,")
+    (help-line doc "  PNG, BMP, WAV and other RIFF, ZIP, gzip, tar, SQLite and Java class files and")
+    (help-line doc "  reads them in their own byte order;  magic NAME HEXBYTES  in a template file")
+    (help-line doc "  adds a format. In the list, :field VALUE gives the field on the cursor's line")
+    (help-line doc "  a new value (a number, a value's name, text, hex digits). In the hex view,")
+    (help-line doc "  :field NAME VALUE does it by name, with no list, and :field NAME shows it.")
 
     (help-section doc "LISP STRUCTURE (with 'lisp' set)" "structure" "paredit")
     (help-line doc "  ( ) { } [( ]) ]( move by element, form and list;  ie ae iF aF are the element")
@@ -252,9 +259,10 @@ COLUMN and filled to the width of the help. A blank line in it begins a new para
                  (format nil "  ~A~18T~@[~A~]~26T~A~50T~@[~A~]"
                          (opt-name o) (opt-abbrev o)
                          (if (boolean-option-p o) (if (opt-value o) "on" "off") (short-value (opt-value o)))
-                         (opt-doc o))
+                         (doc-summary (opt-doc o)))
                  (opt-name o) (opt-abbrev o)
-                 (format nil "'~A'" (opt-name o))))
+                 (format nil "'~A'" (opt-name o)))
+      (help-details doc (opt-doc o) 50))
 
     (help-section doc "AUTOCMD EVENTS (:autocmd Event pattern command)" "events")
     (loop for (event . names) in *hook-events*
@@ -301,6 +309,10 @@ COLUMN and filled to the width of the help. A blank line in it begins a new para
       (help-details doc (arg-doc arg) 24))
     (help-line doc "")
     (help-line doc "  Read at startup: $EXINIT or ~/.exrc (ex commands), then ~/.config/lvi/init.lisp (Lisp).")
+    (help-line doc (format nil "  The command lines and searches typed are kept in ~A," (history-file-path))
+               "history-file")
+    (help-line doc "  a text file that can be edited: a line is : / or ? and what was typed after it,")
+    (help-line doc "  oldest first. 'history' is how many of each are kept. --clean reads and writes none.")
 
     (help-section doc "MORE" "more" "lists")
     (dolist (row '((":set" "options changed from their defaults (:set all for all of them)")
@@ -314,6 +326,8 @@ COLUMN and filled to the width of the help. A blank line in it begins a new para
                    (":colorscheme" "the colour themes, and which is in use")
                    (":highlight" "every kind of text and how it is drawn now")
                    ("g?  :key" "what the keys typed next are bound to")
+                   (":whence" "the Lisp source that defines a key, command or option")
+                   (":tutor" "the tutorial: eight lessons to do")
                    ("K  :describe" "documentation for a Lisp symbol (needs :repl)")
                    (":lisp form" "evaluate anything in the editor, e.g. :lisp (lvi:option :tabstop)")))
       (help-line doc (format nil "  ~A~22T~A" (first row) (second row))))
@@ -325,8 +339,8 @@ COLUMN and filled to the width of the help. A blank line in it begins a new para
 
 (defun help-buffer-p (b) (eq (buffer-kind b) :help))
 
-(defun help-topic-line (doc topic)
-  "Line of TOPIC in DOC, or NIL."
+(defun help-topic-exact (doc topic)
+  "Line of what DOC says of TOPIC, a name it knows, or NIL."
   (let ((topics (helpdoc-topics doc)))
     (flet ((look (key) (gethash key topics)))
       (or (look topic)
@@ -339,9 +353,58 @@ COLUMN and filled to the width of the help. A blank line in it begins a new para
             (and c (look (concatenate 'string ":" (excmd-name c)))))
           (let ((c (and (> (length topic) 1) (char= (char topic 0) #\:)
                         (find-ex-command (subseq topic 1)))))
-            (and c (look (concatenate 'string ":" (excmd-name c)))))
-          (position-if (lambda (line) (search topic line :test #'char-equal))
-                       (helpdoc-lines doc))))))
+            (and c (look (concatenate 'string ":" (excmd-name c)))))))))
+
+(defun help-topic-line (doc topic)
+  "Line of TOPIC in DOC, or NIL: what it says of that name, or else the first line that holds it."
+  (or (help-topic-exact doc topic)
+      (position-if (lambda (line) (search topic line :test #'char-equal))
+                   (helpdoc-lines doc))))
+
+;;; Going from one part of the help to another
+;;;
+;;; In the help, ^] on the name of a command, key, option or section goes to
+;;; what is said of it, and ^T comes back, as they do for definitions in a file.
+
+(defun help-word-at-cursor (ed)
+  "The run of characters without a blank that the cursor is in, or NIL."
+  (let* ((line (line-text (editor-buffer ed) (cursor-line ed)))
+         (col (cursor-col ed)))
+    (when (and (< col (length line)) (not (blankp (char line col))))
+      (subseq line
+              (let ((p (position-if #'blankp line :end col :from-end t))) (if p (1+ p) 0))
+              (or (position-if #'blankp line :start col) (length line))))))
+
+(defun help-link-names (word)
+  "The names WORD may stand for: itself, and itself without the punctuation of the sentence it is in."
+  (let ((bare (string-right-trim ").,;:'\"" (string-left-trim "('\"" word))))
+    (remove "" (remove-duplicates (list word bare) :test #'string= :from-end t) :test #'string=)))
+
+(defun help-go (ed line)
+  "Go to LINE of the help, remembering the place left for ^T."
+  (let ((b (editor-buffer ed)))
+    (push (list (cursor-line ed) (cursor-col ed) (window-top ed)) (buffer-property b :help-back))
+    (setf (window-top ed) line
+          (editor-redraw-full ed) t)
+    (set-cursor ed line 0)))
+
+(defun help-back (ed)
+  (let* ((b (editor-buffer ed))
+         (place (or (pop (buffer-property b :help-back)) (vi-error "Nowhere to go back to"))))
+    (destructuring-bind (line col top) place
+      (setf (window-top ed) (min top (last-line b))
+            (editor-redraw-full ed) t)
+      (set-cursor ed (min line (last-line b)) col))))
+
+(defun follow-help-link (ed)
+  "Go to what the help says of the name under the cursor."
+  (let* ((word (or (help-word-at-cursor ed) (vi-error "No name under the cursor")))
+         (doc (build-help))
+         (line (some (lambda (name) (help-topic-exact doc name)) (help-link-names word))))
+    (unless line (vi-error "The help has nothing under the name ~A" word))
+    (when (= line (cursor-line ed)) (vi-error "This is what the help says of ~A" word))
+    (help-go ed line)
+    (set-message ed "Help for ~A: ^T goes back" (first (last (help-link-names word))))))
 
 (defun show-help (ed topic)
   (let* ((doc (build-help))
@@ -358,6 +421,8 @@ COLUMN and filled to the width of the help. A blank line in it begins a new para
                alt (file-buffer-p alt))
       (switch-to-buffer ed alt))
     (set-buffer-string b (format nil "~{~A~^~%~}" (coerce (helpdoc-lines doc) 'list)))
+    (setf (buffer-property b :help-back) '()
+          (buffer-property b :back-fn) #'help-back)
     (switch-to-buffer ed b)
     (setf (editor-mode ed) :normal
           (editor-redraw-full ed) t
@@ -370,7 +435,8 @@ COLUMN and filled to the width of the help. A blank line in it begins a new para
 :help :s, :help dd, :help ^], :help tabstop, :help options. The keys of other
 modes take a prefix: v_o (visual), i_^N (insert), c_^W (command line), hex_ge
 (hex view). A topic that names nothing goes to the first line that holds it.
-^^ returns to your file."
+In the help, ^] on a name goes to what is said of it and ^T comes back; ^^
+returns to your file."
   (show-help ed (trim-blanks (exinv-args inv))))
 
 ;;; What a key does

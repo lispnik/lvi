@@ -796,8 +796,9 @@
         (is (equalp (u8 170 187) (subseq (bytes) 6 8)))
         (hex-keys ed "uuuuuuu")
         (is (equalp (u8 2  6 0  2  0 0  #xaa #xbb  #b00000101  65 66 0  104 105 0  9) (bytes)))
+        ;; In the hex view itself :field wants a field's name.
         (hex-keys ed ":field 1<CR>")
-        (is (search "Use :field VALUE on a line of the list" (message ed)))))
+        (is (search "reads no field called 1" (message ed)))))
     ;; Floats and bytes.
     (let* ((ed (hex-editor (u8 0 0 0 0  1 2 3)))
            (file (lvi:editor-buffer ed)))
@@ -835,3 +836,186 @@
         (is (= 2 (win-count ed)))))
     ;; A buffer that is not a list has none.
     (is (null (lvi::buffer-hexlist (lvi::make-buffer))))))
+
+;;; Conditions, expressions, tables of text
+
+(test conditional-fields-and-expressions
+  (with-fresh-templates
+    (flet ((names (ed) (mapcar (lambda (line) (second (lvi::split-words line))) (rest (struct-lines ed)))))
+      ;; A field that is there only if a flag is set.
+      (let ((ed (hex-editor (u8 1 7 9))))
+        (hex-keys ed ":struct u8 f, u8 a if f, u8 b<CR>")
+        (is (equal '("f" "a" "b") (names ed)))
+        (is (string= "3 bytes a record, from 0x0" (first (struct-lines ed)))))
+      (let ((ed (hex-editor (u8 0 9 9))))
+        (hex-keys ed ":struct u8 f, u8 a if f, u8 b<CR>")
+        (is (equal '("f" "b") (names ed)))
+        (is (search "9  (0x9)" (third (struct-lines ed)))))
+      ;; Comparisons, bits, and or, not.
+      (let ((ed (hex-editor (u8 6 1 2 3 4 5))))
+        (hex-keys ed ":struct u8 k, u8 a if k == 6, u8 b if k != 6, u8 c if k & 2, u8 d if k & 1, u8 e if k > 9 | k < 7, u8 g if !k<CR>")
+        (is (equal '("k" "a" "c" "e") (names ed))))
+      ;; A count is arithmetic on fields.
+      (let ((ed (hex-editor (u8 2 1 0 0 0 0 0 9))))
+        (hex-keys ed ":struct u8 n, u8 m, bytes[(n + m) * 2 - 1] d, u8 last<CR>")
+        (is (search "bytes[5]" (fourth (struct-lines ed))))
+        (is (search "9  (0x9)" (fifth (struct-lines ed)))))
+      ;; Mistakes.
+      (let ((ed (hex-editor (u8 1 2))))
+        (hex-keys ed ":struct u8 a if nosuch<CR>")
+        (is (search "is not an integer field before it" (message ed)))
+        (hex-keys ed ":struct u8 a, u8 b if a +<CR>")
+        (is (search "Cannot read the condition" (message ed)))))))
+
+(test a-let-names-a-number-and-a-table-gives-text
+  (with-fresh-templates
+    ;; The table's offset is the byte at 0; the name is at offset 2 of the table.
+    (let ((ed (hex-editor (join-octets (u8 4 2 0 0) (octets "a") (u8 0) (octets "bc") (u8 0)))))
+      (hex-keys ed ":struct u8 where, let strs = u8[0], u8 name @ strs<CR>")
+      (let ((lines (struct-lines ed)))
+        (is (search "let" (third lines)))
+        (is (search "4  (0x4)  = u8[0]" (third lines)))
+        (is (search "2  (0x2)  \"bc\"" (fourth lines))))
+      (hex-keys ed ":q<CR>:struct u8 x @ nope<CR>")
+      (is (search "is not a let before it" (message ed)))
+      (hex-keys ed ":struct u8[2] x @ strs<CR>")
+      (is (search "Only a single integer field" (message ed))))))
+
+(test elf-sections-have-names
+  (with-fresh-templates
+    (let* ((names (join-octets (u8 0) (octets ".shstrtab") (u8 0)))
+           (elf (join-octets
+                 (u8 #x7f #x45 #x4c #x46 2 1 1 0) (u8 0 0 0 0 0 0 0 0)
+                 (packed nil 2 2  2 62  4 1  8 0  8 0  8 64  4 0  2 64  2 56  2 0  2 64  2 2  2 1)
+                 (make-array 64 :element-type '(unsigned-byte 8) :initial-element 0)
+                 (packed nil 4 1  4 3  8 0  8 0  8 192  8 (length names)  4 0  4 0  8 1  8 0)
+                 names))
+           (ed (hex-editor elf)))
+      (hex-keys ed ":struct auto<CR>")
+      (let ((lines (struct-lines ed)))
+        (is (find-if (lambda (line) (and (search "shstrtab" line) (search "192  (0xc0)" line))) lines))
+        (is (find-if (lambda (line) (and (search "[1].name" line) (search "\".shstrtab\"" line))) lines))
+        ;; The first section has no name: the empty text at the table's start.
+        (is (find-if (lambda (line) (and (search "[0].name" line) (search "\"\"" line))) lines)))
+      ;; As data.
+      (let* ((data (lvi:read-hexstruct :auto :in (lvi::chars-to-bytes (lvi:buffer-string (lvi::hexlist-target (lvi::current-hexlist ed))))))
+             (sections (cdr (assoc :shoff-> data))))
+        (is (equal ".shstrtab" (cdr (assoc :name@ (second sections)))))))))
+
+(test more-formats-are-recognised
+  (with-fresh-templates
+    (flet ((read-as (octets)
+             (let ((ed (hex-editor octets)))
+               (hex-keys ed ":struct auto<CR>")
+               (struct-lines ed)))
+           (zeros (n) (make-array n :element-type '(unsigned-byte 8) :initial-element 0))
+           (has (lines &rest parts)
+             (find-if (lambda (line) (every (lambda (part) (search part line)) parts)) lines)))
+      ;; gzip with a file name.
+      (let ((lines (read-as (join-octets (u8 #x1f #x8b 8 8) (packed nil 4 0) (u8 0 3) (octets "file.txt") (u8 0 99)))))
+        (is (search "gzip" (first lines)))
+        (is (has lines " name " "\"file.txt\""))
+        (is (not (has lines " comment "))))
+      (let ((lines (read-as (join-octets (octets "SQLite format 3") (u8 0) (packed t 2 4096) (u8 1 1 0 64 32 32)
+                                         (packed t 4 7  4 3) (zeros 72)))))
+        (is (search "SQLite database" (first lines)))
+        (is (has lines "page_size" "4096"))
+        (is (has lines " pages " "3  (0x3)")))
+      (let ((lines (read-as (join-octets (octets "RIFF") (packed nil 4 41) (octets "WAVEfmt ")
+                                         (packed nil 4 16  2 1  2 2  4 44100  4 176400  2 4  2 16)
+                                         (octets "data") (packed nil 4 3) (u8 1 2 3 0)
+                                         (octets "LIST") (packed nil 4 0)))))
+        (is (search "WAV sound" (first lines)))
+        (is (has lines "format" "pcm"))
+        (is (has lines "sample_rate" "44100"))
+        (is (has lines "chunks[0].id" "\"data\""))
+        ;; A chunk of odd length is followed by a byte of padding.
+        (is (has lines "chunks[1].id" "\"LIST\"")))
+      (let ((lines (read-as (join-octets (octets "RIFF") (packed nil 4 4) (octets "WEBP")))))
+        (is (search "RIFF file" (first lines)))
+        (is (has lines "form" "\"WEBP\"")))
+      (let ((lines (read-as (join-octets (octets "BM") (packed nil 4 58  2 0  2 0  4 54  4 40  4 3  4 -2  2 1  2 24
+                                                                 4 0  4 4  4 2835  4 2835  4 0  4 0)
+                                         (zeros 4)))))
+        (is (search "BMP image" (first lines)))
+        (is (has lines " width " "3  (0x3)"))
+        (is (has lines " height " "-2"))
+        (is (has lines "bits_per_pixel" "24"))
+        (is (not (has lines "red_mask"))))
+      (let ((lines (read-as (join-octets (octets "MZ") (zeros 58) (packed nil 4 64)
+                                         (octets "PE") (u8 0 0) (packed nil 2 #x8664  2 1  4 0  4 0  4 0  2 0  2 2)
+                                         (octets ".text") (zeros 3) (packed nil 4 16  4 4096  4 512  4 512)
+                                         (zeros 16)))))
+        (is (search "PE executable" (first lines)))
+        (is (has lines "machine" "x86_64"))
+        (is (has lines "section_table[0].name" "\".text\""))
+        (is (not (has lines "optional_magic"))))
+      (let ((lines (read-as (join-octets (octets "hello.txt") (zeros 248) (octets "ustar") (u8 0) (octets "00")
+                                         (zeros 247)))))
+        (is (search "tar archive" (first lines)))
+        (is (has lines " name " "\"hello.txt\"")))
+      ;; A Java class and a universal binary begin with the same four bytes.
+      (let ((lines (read-as (join-octets (u8 #xca #xfe #xba #xbe) (packed t 2 0  2 52  2 16) (zeros 8)))))
+        (is (search "Java class file" (first lines)))
+        (is (has lines "major" "52" " 8")))
+      (let ((lines (read-as (join-octets (u8 #xca #xfe #xba #xbe) (packed t 4 1  4 #x0100000c  4 0  4 4096  4 100  4 14)))))
+        (is (search "Mach-O universal binary" (first lines))))
+      ;; MZ with no PE header, and BM with no bitmap header, are not claimed.
+      (let ((ed (hex-editor (join-octets (octets "MZ") (zeros 100)))))
+        (hex-keys ed ":struct auto<CR>")
+        (is (search "No template is known" (message ed))))
+      (let ((ed (hex-editor (join-octets (octets "BMW is a car maker, not a bitmap")))))
+        (hex-keys ed ":struct auto<CR>")
+        (is (search "No template is known" (message ed)))))))
+
+(test changing-a-field-by-name-in-the-hex-view
+  (with-fresh-templates
+    (let* ((ed (hex-editor (u8 2 1 7 0  5 6)))
+           (file (lvi:editor-buffer ed)))
+      (flet ((bytes () (lvi::chars-to-bytes (lvi:buffer-string file))))
+        (hex-keys ed ":structdef pt u8 x, u8 y<CR>")
+        (hex-keys ed ":struct u8 n, u8 kind = 1:one 2:two, u16 size, pt at<CR>:q<CR>")
+        (is (eq file (lvi:editor-buffer ed)))
+        (hex-keys ed ":field kind two<CR>")
+        (is (= 2 (aref (bytes) 1)))
+        (is (search "2  (0x2)  two" (message ed)))
+        (hex-keys ed ":field size 0x0102<CR>")
+        (is (equalp (u8 2 1) (subseq (bytes) 2 4)))
+        ;; One undo each, in the file's own history.
+        (hex-keys ed "u")
+        (is (equalp (u8 7 0) (subseq (bytes) 2 4)))
+        (hex-keys ed "u")
+        (is (= 1 (aref (bytes) 1)))
+        ;; A name alone shows the field; the end of a longer name will do.
+        (hex-keys ed ":field at.y<CR>")
+        (is (search "6  (0x6)" (message ed)))
+        (hex-keys ed ":field y 9<CR>")
+        (is (= 9 (aref (bytes) 5)))
+        (hex-keys ed ":field nosuch 1<CR>")
+        (is (search "reads no field called nosuch" (message ed)))
+        (hex-keys ed ":field n 300<CR>")
+        (is (= 2 (aref (bytes) 0)) "a value that does not fit changes nothing")))
+    ;; With nothing read yet, the file is recognised.
+    (let* ((ed (hex-editor (join-octets (u8 #x89 #x50 #x4e #x47 #x0d #x0a #x1a #x0a)
+                                        (packed t 4 13) (octets "IHDR") (packed t 4 2  4 3) (u8 8 6 0 0 0) (packed t 4 99))))
+           (file (lvi:editor-buffer ed)))
+      (hex-keys ed ":field width 640<CR>")
+      (is (equalp (u8 0 0 2 128) (subseq (lvi::chars-to-bytes (lvi:buffer-string file)) 16 20)))
+      (is (search "640" (message ed))))
+    ;; Not in a text buffer.
+    (let ((ed (run-keys "|text" ":field a 1<CR>")))
+      (is (search "in a hex view" (message ed))))))
+
+(test conditions-and-tables-from-lisp
+  (with-fresh-templates
+    (lvi:defhexstruct flagged
+      (flag :u8)
+      (extra :u8 :if flag)
+      (odd (:pad 1) :if "flag & 2")
+      (where :u8)
+      (:let strs "u8[where]")
+      (name :u8 :table strs))
+    (is (equal '((:flag . 1) (:extra . 5) (:where . 4) (:strs . 5) (:name . 0) (:name@ . "hi"))
+               (lvi:read-hexstruct 'flagged :in (join-octets (u8 1 5 4 0 5) (octets "hi") (u8 0)))))
+    (is (equal '((:flag . 0) (:where . 3) (:strs . 4) (:name . 0) (:name@ . "yo"))
+               (lvi:read-hexstruct 'flagged :in (join-octets (u8 0 3 0 4) (octets "yo") (u8 0)))))))

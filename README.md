@@ -36,6 +36,7 @@ lvi [options] [file ...]
 | `-q file` | read compiler or grep output from a file and start at the first place it names (`:cfile`) |
 | `-o`, `-O` | a window for each file, one above the other or side by side |
 | `-` | read the text from standard input: `git diff \| lvi -` |
+| `-e` | start in ex mode; with commands on standard input, run them with no screen |
 | `-R` | read only |
 | `-b` | open the first file in the hex view |
 | `-n` | keep no swap file |
@@ -44,6 +45,8 @@ lvi [options] [file ...]
 | `--clean` | read no startup file |
 | `--follow` | follow the first file as it grows, like `tail -f` |
 | `--theme name` | use a colour theme for this run |
+| `--themes` | list the colour themes, with those `init.lisp` defines, and exit |
+| `--tutor` | start with the tutorial |
 | `--swank [port]` | start a Swank server inside the editor |
 | `--`, `--version`, `-h`, `--help` | end of options; version; this list |
 
@@ -54,6 +57,16 @@ own documentation (`defarg` in `src/args.lisp`), which each must have.
 
 Startup reads `$EXINIT` or `~/.exrc` (ex commands), then
 `~/.config/lvi/init.lisp` (Lisp, in package `lvi-user`).
+
+The ex commands and searches you type are kept between sessions in
+`~/.local/state/lvi/history` (under `$XDG_STATE_HOME` if that is set), so the Up key on
+the command line, `q:` and `:history` reach back past this session. It is a text file
+that only you can read and that you can edit: each line is `:`, `/` or `?` followed by
+what was typed after it, oldest first. The `history` option says how many of each kind
+are kept (200; 0 keeps none). The history can also be edited where it is shown: in the
+window that `q:`, `q/`, `q?` or `:history` opens, `:w` makes what the window holds the
+history, so `dd` on a line and `:w` forgets that line for good. Several lvis running at once each add their own lines when
+they exit. `--clean` and `-u NONE` neither read nor write it.
 
 ## What is implemented
 
@@ -90,7 +103,7 @@ Ex: addresses `N . $ 'x /re/ ?re? \/ +N -N` with `,` `;` `%`; commands
 `s & ~ g v normal set map noremap imap inoremap nnoremap unmap ab una ! sh so noh registers
 marks suspend version lisp execute autocmd recover discard preserve tag pop tnext tprevious
 tselect xref grep make cfile cnext cprevious cfirst clast cc clist copen ls buffer bnext bprevious bdelete sbuffer split vsplit new vnew close only
-earlier later undolist undodiff follow filter sgrep sreplace saveimage colorscheme highlight key`, plus the Lisp commands under "REPL". `:s` supports `& \0-\9 \u \l \U \L \E \r ~` and flags `g c i I n e &`
+earlier later undolist undodiff follow filter sgrep sreplace saveimage colorscheme highlight key whence tutor visual append insert change`, plus the Lisp commands under "REPL". `:s` supports `& \0-\9 \u \l \U \L \E \r ~` and flags `g c i I n e &`
 with a count; `:g` uses two passes with line marks, so `:g/x/m0` and `:g/x/d` are correct,
 and undoes in one step.
 
@@ -132,12 +145,53 @@ documentation, with any further lines under it. `:help topic` jumps to an ex com
 (`:help :s`), a key (`:help dd`, `:help ^]`), an option (`:help tabstop`) or a section
 (`:help options`). Keys of other modes take a prefix: `:help v_o` (visual), `:help i_^N`
 (insert), `:help c_^W` (command line), `:help hex_ge` (hex view). `^^` returns to the file.
+In the help, `^]` on the name of a command, key, option or section goes to what is said
+of it, and `^T` comes back.
+
+`:set option?` shows the option's value and, beside it, what the option is for.
+
+`:whence topic` opens the Lisp source at the definition of a key, ex command, option,
+theme, face, hook or command line option, named as for `:help` (`:whence dd`,
+`:whence :s`, `:whence tabstop`, `:whence i_^N`, `:whence --follow`); `^T` comes back. It
+looks in the directory lvi was built from and in `init.lisp`, so it needs the source.
+
+`:tutor` (or `lvi --tutor`) opens the tutorial: eight short lessons to be done, not
+read, in a copy that is yours to change.
 
 `g?` (or `:key`) then a key says on the message line what the key is bound to, without
 doing it: a command, motion, operator, hex view command or one of your mappings. It reads
 keys as normal mode would (`g?dd` stops at `d`, `g?>)` reads both). `:key <C-w>j` describes
 keys written out, and with a prefix the keys of another mode: `:key i_<C-n>`, `:key c_<C-w>`,
 `:key v_o`, `:key o_iw` (a text object), `:key hex_ge`. `<Esc>` cancels.
+
+Ex mode: `Q` (or `lvi -e`) leaves the screen for a `:` prompt that takes one ex command
+after another and prints what each has to say; `:visual` comes back. Enter alone goes to
+the next line and shows it, and an address alone (`5`, `$`, `/pattern/`) goes there and
+shows the line. `:append`, `:insert` and `:change` take the lines that follow, up to a
+line that is `.` alone. When standard input is not a terminal, `lvi -e` reads its
+commands from there and never draws a screen, so an edit can be scripted:
+
+```
+printf '%%s/colour/color/g\nwq\n' | lvi -e file
+```
+
+Such a run ends when its input does (without writing, unless told to); what commands
+print goes to standard output, errors to standard error, and the exit status is 1 if a
+command failed.
+
+Pasted text: the terminal is asked for bracketed paste, so text pasted from another
+program arrives as one key, `<Paste>`, and goes in exactly as it is: nothing in it is
+taken for a command, and no mapping, abbreviation or automatic indent is applied. In
+normal mode it is inserted before the cursor, in insert mode where you are typing, in
+visual mode in place of the selection, and on a command line with its line ends as
+spaces. One `u` takes it out and `.` puts it in again.
+
+Mouse: with `mouse` set (the default) a click puts the cursor there, in whichever window
+it is; dragging with the button held selects as `v` does; the wheel scrolls the window
+under the pointer three lines a notch. In insert mode a click moves the place you are
+typing. The terminal's own selection still works in most terminals while Shift (or
+Option) is held, and `:set nomouse` gives the mouse back to it altogether. `<Mouse>` and
+`<Paste>` are keys like any other: `g?`, `:key` and `:help` describe them in each mode.
 
 Syntax highlighting: Lisp files (`lisp` set, see `=` above) are highlighted when `syntax` is
 set (the default; `:set nosyntax` turns it off): comments including nested `#| |#`, strings
@@ -316,14 +370,29 @@ files, split windows and large-file loading all work, and a file is written back
   values), `time32`, `time64`, `filetime` and `dostime` (numbers shown as dates), and
   pointers: `u32 off -> entry[n]` reads `entry[n]` at the offset the field holds (`~>` counts
   from the start of the record), listed after the record's own fields.
-  `:struct auto`, or `:struct` alone the first time, recognises ELF, Mach-O, PNG, ZIP and
-  gzip files and reads their headers in the file's own byte order: section and program
-  headers, load commands, PNG chunks, and a ZIP's directory followed to each file's header.
+  A field can be conditional: `cstr name if has_name` is there only if what follows `if`
+  is not zero. Conditions and counts are arithmetic on the integer fields read so far:
+  numbers, field names, `+ - * / % & | == != < > <= >= !` and brackets, as in
+  `pad[1] if size & 1` or `bytes[(n + m) * 2] data`. A field left out reads as zero.
+  `let strs = u64[shoff + shstrndx * shentsize + 24]` gives a name to a number worked out
+  that way, where `TYPE[offset]` is the number at that offset in the file; it takes no
+  bytes. `u32 name @ strs` then says the field is an offset into a table of text at
+  `strs`, and the text found there is shown beside the number: this is how ELF section
+  headers show their names.
+  `:struct auto`, or `:struct` alone the first time, recognises ELF, Mach-O, PE, PNG, BMP,
+  WAV and other RIFF, ZIP, gzip, tar, SQLite and Java class files and reads their headers
+  in the file's own byte order: section and program headers (sections with their names),
+  load commands, a PE's section table, PNG and RIFF chunks, a ZIP's directory followed to
+  each file's header, and gzip's optional name and comment. For tar it is the first file's
+  header, and for a Java class the version and the size of the constant pool.
   The templates are ordinary ones (`:structdef` lists them) in `src/hex/formats.lisp`; a
   line `magic NAME 89504e47` in a template file adds a format of your own.
   In the list, `:field VALUE` gives the field on the cursor's line a new value and writes it
   to the file: a number, the name of a value, text, hex digits, or the values of an array.
-  It is one undo step in the file's window.
+  It is one undo step in the file's window. In the hex view itself, `:field NAME VALUE`
+  changes the field of that name in what `:struct` last read there (or what `:struct auto`
+  reads) without opening the list, and `:field NAME` shows it; the end of a longer name
+  will do where only one field has it (`:field width 640`).
   From Lisp (`~/.config/lvi/init.lisp`, `:lisp`), `defhexstruct` defines the same templates
   and `read-hexstruct` returns what one reads as data:
 
@@ -596,7 +665,7 @@ evaluated in `lvi-user` and their printed value spliced in.
 | `src/hex/layout.lisp`, `render.lisp`, `search.lisp`, `keys.lisp` | The hex view: rows and cursor, drawing, finding bytes, key commands |
 | `src/hex/commands.lisp`, `ops.lisp` | Its ex commands and results window; operations on selected bytes |
 | `src/hex/diff.lisp` | Comparing two files |
-| `src/hex/struct.lisp`, `formats.lisp` | `:struct` templates; those for ELF, Mach-O, PNG, ZIP and gzip, and how `:struct auto` recognises them |
+| `src/hex/struct.lisp`, `formats.lisp` | `:struct` templates; those for ELF, Mach-O, PE, PNG, BMP, RIFF, ZIP, gzip, tar, SQLite and Java classes, and how `:struct auto` recognises them |
 | `src/remote.lisp` | `call-in-editor` queue for other threads |
 | `src/bindings.lisp` | Keymaps, `def*` macros, command parser, `motion->region` rules |
 | `src/motions.lisp`, `textobjects.lisp`, `operators.lisp`, `commands.lisp` | Normal mode |
@@ -609,6 +678,11 @@ evaluated in `lvi-user` and their printed value spliced in.
 | `src/theme.lisp` | Faces, colour themes, `:colorscheme` and `:highlight` |
 | `src/cmdcomplete.lisp` | Tab on the `:` line: command names and their arguments |
 | `src/args.lisp` | The command line options (`defarg`), `--help` |
+| `src/histfile.lisp` | The history of command lines, kept between sessions |
+| `src/exmode.lisp` | Ex mode: `Q`, `:visual`, `lvi -e`, `:append` `:insert` `:change` |
+| `src/mouse.lisp` | Pasted text (`<Paste>`) and the mouse (`<Mouse>`) in each mode |
+| `src/whence.lisp` | `:whence`: from a key or command to the Lisp that defines it |
+| `src/tutor.lisp`, `doc/tutor.txt` | `:tutor` and its lessons |
 | `src/regex.lisp`, `search.lisp` | vi patterns translated to cl-ppcre, line-wise search |
 | `src/ex-parse.lisp`, `ex-commands.lisp` | Ex language |
 | `src/hooks.lisp` | `defhook`, `:autocmd`, `:execute` |

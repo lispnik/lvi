@@ -6,10 +6,14 @@
 (in-package #:lvi)
 
 (defun push-history (ed kind line)
+  "Remember LINE, typed after KIND (#\\: #\\/ or #\\?), as the newest of its kind."
   (unless (string= line "")
-    (let ((h (remove line (gethash kind (editor-history ed)) :test #'string=)))
+    (let ((h (remove line (gethash kind (editor-history ed)) :test #'string=))
+          (limit (max 1 (option :history))))
       (setf (gethash kind (editor-history ed))
-            (subseq (cons line h) 0 (min 100 (1+ (length h))))))))
+            (subseq (cons line h) 0 (min limit (1+ (length h)))))
+      ;; For the history file, which is given what this session added (histfile.lisp).
+      (push (cons kind line) (editor-history-added ed)))))
 
 (defun cedit-key-p (k)
   "True if K is the key the 'cedit' option names."

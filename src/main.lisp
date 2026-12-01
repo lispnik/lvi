@@ -56,7 +56,14 @@
                     (:remote (setf followed 0) (run-remote-calls ed) (redisplay ed))
                     (:follow (setf followed 0) (redisplay ed))
                     (:idle (setf followed 0) (swap-idle ed) (run-hooks ed :cursor-hold) (redisplay ed))
-                    (t (return k)))))))
+                    (t
+                     ;; Pasted text and a mouse report come with something to keep.
+                     (cond ((consp k)
+                            (if (eq (first k) :paste)
+                                (setf (editor-pasted ed) (rest k))
+                                (setf (editor-mouse-event ed) (rest k)))
+                            (return (first k)))
+                           (t (return k)))))))))
           (editor-key-pending-fn ed)
           (lambda (ed &key (timeout 0))
             (declare (ignore ed))
@@ -91,6 +98,42 @@
                    (terminal-read-key term))
               (terminal-start term)
               (setf (editor-redraw-full ed) t)))
+          (editor-ex-mode-fn ed)
+          (let ((in nil))
+            (lambda (ed)
+              ;; Ex mode has the terminal as the shell has it: lines are typed and
+              ;; edited by the terminal's own rules and what is printed scrolls.
+              (terminal-stop term)
+              (unless in
+                (setf in (sb-sys:make-fd-stream 0 :input t :buffering :line :external-format :utf-8)))
+              (unwind-protect
+                   ;; The keys are the terminal's to read here, and there is no screen to
+                   ;; say "working" on: ^C arrives as a signal instead.
+                   (let ((interrupt (editor-interrupt-fn ed))
+                         (busy (editor-busy-fn ed)))
+                     (setf (editor-interrupt-fn ed) nil
+                           (editor-busy-fn ed) nil)
+                     (unwind-protect
+                   (ex-mode-loop
+                    ed
+                    (lambda (prompt)
+                      (term-write term prompt)
+                      (term-flush term)
+                      (handler-case (read-line in nil nil)
+                        ;; ^C gives a new prompt.
+                        (sb-sys:interactive-interrupt ()
+                          (term-write term (string #\Newline))
+                          "")
+                        (stream-error () nil)))
+                    (lambda (line error)
+                      (declare (ignore error))
+                      (term-write term line)
+                      (term-write term (string #\Newline))
+                      (term-flush term)))
+                       (setf (editor-interrupt-fn ed) interrupt
+                             (editor-busy-fn ed) busy)))
+                (terminal-start term)
+                (setf (editor-redraw-full ed) t))))
           (editor-suspend-fn ed)
           (lambda ()
             (terminal-stop term)
@@ -99,9 +142,37 @@
             (setf (editor-redraw-full ed) t)))
     ed))
 
-(defun main-loop (ed)
+(defun main-loop (ed &key ex)
+  "Run the editor until it is left. With EX it starts in ex mode."
   (catch 'quit-editor
+    (when ex (enter-ex-mode ed))
     (loop (editor-step ed))))
+
+(defun run-ex-script (st)
+  "lvi -e with commands on standard input: do them with no terminal at all.
+Never returns: the exit status is 1 if a command failed."
+  (let* ((in (sb-sys:make-fd-stream 0 :input t :buffering :full :external-format :utf-8))
+         (out (sb-sys:make-fd-stream 1 :output t :buffering :full :external-format :utf-8))
+         (err (sb-sys:make-fd-stream 2 :output t :buffering :line :external-format :utf-8))
+         (ed (make-instance 'editor :read-key-fn (lambda (ed) (declare (ignore ed)) +esc+)))
+         (*editor* ed)
+         (ok t))
+    (setf (symbol-value '*editor*) ed
+          *editor-thread* sb-thread:*current-thread*)
+    (redirect-lisp-output)
+    (flet ((write-out (line error)
+             (write-line line (if error err out))))
+      (run-startup ed st)
+      (when (editor-message-error ed) (setf ok nil))
+      (ex-mode-output ed #'write-out)
+      (catch 'quit-editor
+        (unless (ex-mode-loop ed (lambda (prompt) (declare (ignore prompt)) (read-line in nil nil))
+                              #'write-out)
+          (setf ok nil)))
+      (ex-mode-output ed #'write-out))
+    (finish-output out)
+    (finish-output err)
+    (uiop:quit (if ok 0 1))))
 
 (defun install-fatal-signal-handlers ()
   "On SIGHUP or SIGTERM, preserve the buffer in its swap file and exit."
@@ -208,6 +279,7 @@ from standard input, if that was asked for."
   (when (startup-theme st) (run-startup-command ed (format nil "colorscheme ~A" (startup-theme st))))
   (open-startup-files ed st)
   (when input (show-standard-input ed input))
+  (when (startup-tutor st) (run-startup-command ed "tutor"))
   (when (startup-swank st)
     (handler-case (set-message ed "Swank server listening on port ~D"
                                (start-swank-server (startup-swank st)))
@@ -224,12 +296,26 @@ from standard input, if that was asked for."
         (set-error-message ed "--follow needs a file")))
   (dolist (c (startup-commands st)) (run-startup-command ed c)))
 
+(defun list-themes-and-exit (st)
+  "lvi --themes: print the themes, with those the startup files define, and exit."
+  (let* ((ed (make-instance 'editor :read-key-fn (lambda (ed) (declare (ignore ed)) +esc+)))
+         (*editor* ed))
+    ;; The startup files are read for the themes they define and the one they choose.
+    (let ((*standard-output* (make-broadcast-stream)))
+      (ignore-errors (load-init-files ed (startup-init st))))
+    (dolist (theme *themes*)
+      (format t "~:[ ~;*~] ~A~20T~A~%" (string= (theme-name theme) *theme*)
+              (theme-name theme) (doc-summary (theme-doc theme))))
+    (finish-output)
+    (uiop:quit 0)))
+
 (defun main (&optional (args (uiop:command-line-arguments)))
   (let* ((st (handler-case (parse-arguments args)
                (arg-error (e)
                  (format *error-output* "lvi: ~A~%Try lvi --help~%" e)
                  (uiop:quit 2))))
          (input nil))
+    (when (startup-list-themes st) (list-themes-and-exit st))
     (when (and (startup-recover st) (null (startup-files st)))
       (format t "~{~A~%~}" (list-swap-files))
       (uiop:quit 0))
@@ -238,8 +324,11 @@ from standard input, if that was asked for."
       (unless (keys-from-terminal)
         (format *error-output* "lvi: no terminal to read keys from~%")
         (uiop:quit 1)))
+    (setf (option :shell) (or (uiop:getenv "SHELL") "/bin/sh"))
+    (when (and (startup-ex st) (/= 1 (sb-unix:unix-isatty 0)))
+      (run-ex-script st))
     (unless (= 1 (sb-unix:unix-isatty 0))
-      (format *error-output* "lvi: standard input is not a terminal (lvi - reads the text from it)~%")
+      (format *error-output* "lvi: standard input is not a terminal (lvi - reads the text from it, lvi -e commands)~%")
       (uiop:quit 1))
     (setf (option :shell) (or (uiop:getenv "SHELL") "/bin/sh"))
     (let* ((out (sb-sys:make-fd-stream 1 :output t :buffering :full :external-format :utf-8))
@@ -259,8 +348,11 @@ from standard input, if that was asked for."
              ;; For the colours this terminal has: a saved image keeps its theme.
              (apply-theme)
              (run-startup ed st input)
+             ;; With no startup files there is no history either: --clean leaves no trace.
+             (unless (equal (startup-init st) "NONE") (ignore-errors (load-history ed)))
              (run-hooks ed :editor-start)
-             (main-loop ed))
+             (main-loop ed :ex (startup-ex st)))
+        (ignore-errors (save-history ed))
         (terminal-stop term)))))
 
 (defun toplevel ()

@@ -28,7 +28,10 @@
   (windows nil)        ; :stacked or :side: a window for each file
   (noswap nil)
   (follow nil)
-  (theme nil))
+  (theme nil)
+  (tutor nil)
+  (ex nil)
+  (list-themes nil))
 
 (defstruct arg
   names                ; the spellings, e.g. ("-h" "--help")
@@ -144,6 +147,8 @@ string; it is given the STARTUP to fill in and the value."
           (startup-commands st) (nreverse (startup-commands st)))
     (when (and (startup-stdin st) (startup-files st))
       (arg-error "- reads the text from standard input: give no file names with it"))
+    (when (and (startup-ex st) (startup-stdin st))
+      (arg-error "-e reads commands from standard input and - reads the text from it: give one"))
     (when (and (startup-follow st) (startup-stdin st))
       (arg-error "--follow needs a file, not standard input"))
     st))
@@ -185,6 +190,14 @@ The file holds what a compiler or grep printed. Lines that read file:line:text b
   "Open a window for each file, side by side."
   (setf (startup-windows st) :side))
 
+(defarg "-e" () (st)
+  "Start in ex mode: a : prompt and no screen of text.
+:visual goes to the screen. With standard input that is not a terminal the
+commands are read from it and no screen is ever drawn, so an edit can be
+scripted: printf '%%s/a/b/g\\nwq\\n' | lvi -e file. Such a run ends when the
+input does, without writing, and its exit status is 1 if a command failed."
+  (setf (startup-ex st) t))
+
 (defarg "-R" () (st)
   "Read only: refuse to write a file without !."
   (setf (startup-readonly st) t))
@@ -225,6 +238,17 @@ at the end of the file."
   "Use a colour theme for this run.
 It wins over one the startup files chose. The names are those :colorscheme lists."
   (setf (startup-theme st) name))
+
+(defarg "--themes" () (st)
+  "List the colour themes and exit.
+Those lvi has and those your init.lisp defines, each with what it says of
+itself; the one your startup files choose is marked. --theme NAME uses one
+for a run and :colorscheme NAME changes to one."
+  (setf (startup-list-themes st) t))
+
+(defarg "--tutor" () (st)
+  "Start with the tutorial, as :tutor does."
+  (setf (startup-tutor st) t))
 
 (defarg "--swank" (:optional "port" :test (lambda (word) (and (plusp (length word)) (every #'digit-char-p word))))
     (st port)
